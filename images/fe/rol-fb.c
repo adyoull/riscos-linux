@@ -112,14 +112,14 @@ static int ptr_h, ptr_ax, ptr_ay, ptr_changed;
 /* the pointer's scale: the desktop's, in whole multiples (a 1920 x 1080
    desktop on a 4K monitor is shown twice the size, so is the pointer) */
 static int ps = 1;
-/* A VM's display (virtio-gpu: UTM, QEMU): RISC OS's pointer goes to the
-   display's own cursor, which the host draws over the picture as fast as
-   its own pointer, wherever the tablet puts it, instead of being drawn
-   into the picture at the next frame (at most 25 a second, behind an
-   emulated RISC OS: jerky, UTM on an Apple Silicon Mac). Up to 64 x 64
+/* RISC OS's pointer is the display's own cursor (a hardware plane on a
+   Raspberry Pi; a VM's host draws it over the picture: UTM, QEMU), moved
+   as soon as it moves, instead of being drawn into the picture at the next
+   frame (at most 25 a second: jerky, on a Pi 5 as in UTM). Up to 64 x 64
    pixels, so at most twice the size; larger (a desktop scaled 3 times or
-   more), or on real hardware, the pointer is drawn into the picture. */
-static int hwcur_ok;		/* the display is a VM's (virtio_gpu) */
+   more), where the display has no cursor, or with /riscos/no-hw-pointer,
+   the pointer is drawn into the picture. */
+static int hwcur_ok;		/* the display's cursor can be used */
 static int hwcur_on;		/* the pointer is the display's cursor now */
 static int hwcur_dirty = 1;	/* its shape, colours or scale changed */
 static int hwcur_x = -99999, hwcur_y = -99999;	/* where it was put */
@@ -436,7 +436,8 @@ drm_hide_cursor (void)
 /* The pointer as the display's cursor (hwcur_ok): its shape into one of
    two 64 x 64 ARGB buffers (in turn, so that the host is sent each new
    one), its active point as the cursor's hot spot. Returns 0 if the
-   cursor can't show it (then the pointer is drawn into the picture). */
+   cursor can't show it (then the pointer is drawn into the picture), -1
+   if the display is busy (a commit of the overlays' under way): later. */
 static int
 hwcur_shape (void)
 {
@@ -492,6 +493,11 @@ hwcur_shape (void)
   c.x = hwcur_x, c.y = hwcur_y;
   if (ioctl (drm_fd, DRM_IOCTL_MODE_CURSOR2, &c))
     {
+      if (errno == EBUSY || errno == EINTR || errno == EAGAIN)
+	{
+	  cur ^= 1;			/* (that buffer again next time) */
+	  return -1;
+	}
       fprintf (stderr, "rol-fb: the display's cursor: %s (the pointer is drawn)\n", strerror (errno));
       hwcur_ok = 0;
       return 0;
@@ -515,7 +521,10 @@ hwcur_update (void)
     {
       int was = hwcur_on;
       hwcur_x = px, hwcur_y = py;
-      hwcur_on = hwcur_shape ();
+      int r = hwcur_shape ();
+      if (r < 0)
+	return;				/* (busy: tried again next time) */
+      hwcur_on = r;
       hwcur_dirty = 0;
       if (was != hwcur_on)
 	{
@@ -679,10 +688,15 @@ drm_open (void)
   {
     char name[32] = "";
     struct drm_version v = { .name_len = sizeof name - 1, .name = name };
-    if (ioctl (drm_fd, DRM_IOCTL_VERSION, &v) == 0 && strcmp (name, "virtio_gpu") == 0)
+    ioctl (drm_fd, DRM_IOCTL_VERSION, &v);
+    /* (any display with a cursor: a driver without one fails the first
+       cursor ioctl, and the pointer is then drawn as before) */
+    if (access ("/riscos/no-hw-pointer", F_OK) == 0)
+      fprintf (stderr, "rol-fb: /riscos/no-hw-pointer: the pointer is drawn into the picture\n");
+    else
       {
 	hwcur_ok = 1;
-	fprintf (stderr, "rol-fb: a VM's display: the pointer is its cursor\n");
+	fprintf (stderr, "rol-fb: the pointer is the display's cursor (%s)\n", name[0] ? name : "?");
       }
   }
   if (host_w == 0 || drm_setup (&mode))

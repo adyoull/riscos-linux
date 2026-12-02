@@ -8,6 +8,34 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The pointer as the display's cursor on real hardware (2 Dec 2026; riscos-support 1.0.0094-1)
+
+Egon Rath (ROOL forum, Pi 5 8GB): the pointer is "extremely jerky",
+"updated at maximum 20 times per second", with two mice. David Pitt:
+"very slightly jerky" on his Pi 4 and Pi 5.
+
+- **Cause (rol-fb):** hwcur_ok was set only for virtio_gpu. Elsewhere the
+  pointer was drawn into the picture, which redraw() refreshes every
+  40 ms at best (25 frames a second), and less often when a big screen's
+  copy takes longer. The position itself comes from RISC OS
+  (C_POINTER_POS from SocketKVM's GraphicsV_UpdatePointer, the 50 Hz
+  false VSync).
+- **Change:** hwcur_ok for any DRM driver, unless /riscos/no-hw-pointer
+  exists. A driver without a cursor fails the first DRM_IOCTL_MODE_CURSOR2
+  (simpledrm: ENXIO), and the pointer is drawn as before. hwcur_shape
+  returns -1 on EBUSY, EINTR or EAGAIN (a legacy cursor update while an
+  overlay's atomic commit is under way), and hwcur_update tries again on
+  the next loop, without turning the cursor off for good. Logged:
+  "rol-fb: the pointer is the display's cursor (DRIVER)".
+- **Tested (QEMU, the 1.0.0093 generic image with this rol-fb):**
+  - virtio-gpu with only a USB mouse (relative, through RISC OS): the
+    cursor; relative moves down to the icon bar and a click opened Apps.
+  - ramfb (simpledrm): "no hardware cursor to hide (No such device or
+    address)", the pointer drawn into the picture, and it moved by the
+    relative counts sent.
+  - **Not tried on a Pi** (vc4 on the Pi 4 and the Pi 5's HVS both list a
+    cursor plane, zpos above the overlays).
+
 ### The Loader stays part of the RISC OS disc after Dismount (27 Nov 2026; riscos-support 1.0.0093-1)
 
 The owner: "loader shouldnt appear as a disc of its own"; "its only the
