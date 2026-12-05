@@ -58,6 +58,9 @@ static int lsys3 (unsigned n, unsigned a, unsigned b, unsigned c) { (void) n; (v
 static void swix_regs (unsigned swi, regs *r) { (void) swi; (void) r; }
 static unsigned mono_cs (void) { return 0; }
 static unsigned LOADUSRREGISTERS;
+/* (an ELF file's dynamic section is read with this when it is outside the
+   range scanned; here the whole file is the range) */
+static int safe_rd (unsigned a, unsigned *v) { (void) a; (void) v; return 0; }
 
 #include "../modules/NativeSupport/sites.c"
 #include "../modules/NativeSupport/scan.c"
@@ -99,6 +102,7 @@ reset (void)
   nnops = 0;
   nostubs = 1;
   literals_left = mrs_flags_left = veneer_psr = userbank_sites = 0;
+  elf_skipped = elf_skipped_bytes = 0;
   ns.full = 0;
 }
 
@@ -132,7 +136,7 @@ where (const unsigned *w, unsigned n, unsigned off)
     return off < w[5] ? "" : off < w[5] + w[6] ? "  [in the image's data]" : "  [past the image: not loaded]";
   if (n > 13 && w[0] == 0x464c457fu)
     {
-      unsigned phoff = w[7], phnum = w[11] >> 16, phentsize = w[10] >> 16;
+      unsigned phoff = w[7], phnum = w[11] & 0xffff, phentsize = w[10] >> 16;
       for (unsigned i = 0; i < phnum && phentsize >= 32; i++)
 	{
 	  const unsigned *ph = (const unsigned *) ((const char *) w + phoff + i * phentsize);
@@ -173,6 +177,8 @@ do_file (const char *name, int quiet, int module)
 	  aif && (w[0] >> 24) == 0xeb ? " (squeezed AIF: scanned once unpacked; this is the packed image)" : "",
 	  ns.full ? " (the site table filled)" : "");
   printf (" [left alone: %u literals, %u flags-only MRS]\n", literals_left, mrs_flags_left);
+  if (elf_skipped)
+    printf ("  (ELF tables before the code not scanned: %u bytes from the header)\n", elf_skipped_bytes);
   if (!quiet)
     for (unsigned i = 0; i < n; i++)
       if (ch[i])

@@ -565,10 +565,115 @@ cond_nop (unsigned pc, unsigned w)
   ns.cond_nopped++;
 }
 
+/* (0.51) An ELF file's tables before its code. SOManager synchronises a
+   shared library from its base (the ELF header) to the end of its
+   read-execute segment, which holds .hash, .dynsym, .dynstr, .rel.dyn and
+   .rel.plt before .init, .plt and .text. Relocations are pairs (r_offset,
+   r_info): libMesaGPU 20.3.5-27's .rel.dyn has R_ARM_RELATIVE entries for
+   &0125F000, &0125F004... (&17 between them), which read as MSREQ
+   CPSR_sc, r0, r4..., each next to another with the same condition: one
+   became a UDF, and the dynamic loader stopped every program that loaded
+   it with "Text relocation of data symbol" at offset &E7F11BFC. The
+   tables are found from the dynamic section (PT_DYNAMIC; in the data
+   segment, past the range: read with safe_rd) and are not scanned: from
+   the header up to the end of the last of them, if that is before the
+   code (DT_INIT). */
+static int safe_rd (unsigned addr, unsigned *v);
+static unsigned elf_skipped, elf_skipped_bytes;
+
+static int
+elf_rd (unsigned a, unsigned lo, unsigned hi, unsigned *v)
+{
+  if (a >= lo && a + 4 <= hi && a + 4 > a && !(a & 3))
+    {
+      *v = *(const unsigned *) a;
+      return 1;
+    }
+  return safe_rd (a, v);
+}
+
+static unsigned
+elf_code_from (unsigned lo, unsigned hi)
+{
+  const unsigned *w = (const unsigned *) lo;
+  if ((lo & 3) || hi - lo < 52 || w[0] != 0x464c457fu	/* \x7FELF */
+      || (w[1] & 0xffffu) != 0x0101u			/* 32-bit, little-endian */
+      || (w[4] >> 16) != 40)				/* EM_ARM */
+    return lo;
+  unsigned phoff = w[7], phent = w[10] >> 16, phnum = w[11] & 0xffffu;
+  if (phent < 32 || phnum == 0 || phnum > 64 || phoff > hi - lo
+      || phnum * phent > hi - lo - phoff)
+    return lo;
+  unsigned base_v = ~0u, dyn_v = 0, dyn_n = 0;
+  for (unsigned i = 0; i < phnum; i++)
+    {
+      const unsigned *ph = (const unsigned *) (lo + phoff + i * phent);
+      if (ph[0] == 1 && ph[1] == 0)			/* PT_LOAD from the header */
+	base_v = ph[2];
+      else if (ph[0] == 2)				/* PT_DYNAMIC */
+	dyn_v = ph[2], dyn_n = ph[5] / 8;
+    }
+  if (base_v == ~0u || !dyn_v || dyn_v < base_v)
+    return lo;
+  if (dyn_n > 128)
+    dyn_n = 128;
+  unsigned dyn = lo + (dyn_v - base_v);
+  unsigned rel = 0, relsz = 0, jmprel = 0, pltsz = 0, str = 0, strsz = 0;
+  unsigned hash = 0, gnuhash = 0, sym = 0, init = 0;
+  for (unsigned i = 0; i < dyn_n; i++)
+    {
+      unsigned tag, val;
+      if (!elf_rd (dyn + i * 8, lo, hi, &tag) || !elf_rd (dyn + i * 8 + 4, lo, hi, &val))
+	return lo;
+      if (tag == 0)					/* DT_NULL */
+	break;
+      switch (tag)
+	{
+	case 2: pltsz = val; break;			/* DT_PLTRELSZ */
+	case 4: hash = val; break;			/* DT_HASH */
+	case 5: str = val; break;			/* DT_STRTAB */
+	case 6: sym = val; break;			/* DT_SYMTAB */
+	case 10: strsz = val; break;			/* DT_STRSZ */
+	case 12: init = val; break;			/* DT_INIT */
+	case 17: rel = val; break;			/* DT_REL */
+	case 18: relsz = val; break;			/* DT_RELSZ */
+	case 23: jmprel = val; break;			/* DT_JMPREL */
+	case 0x6ffffef5u: gnuhash = val; break;		/* DT_GNU_HASH */
+	}
+    }
+  /* the end of the last table (each an address in the file's own
+     numbering: from base_v) */
+  unsigned end = 0, first = ~0u;
+  unsigned t[5][2] = { { rel, relsz }, { jmprel, pltsz }, { str, strsz },
+		       { sym, 0 }, { hash, 0 } };
+  for (int k = 0; k < 5; k++)
+    if (t[k][0])
+      {
+	if (t[k][0] < base_v || t[k][1] > 0x10000000u)
+	  return lo;
+	if (t[k][0] < first)
+	  first = t[k][0];
+	if (t[k][0] + t[k][1] > end)
+	  end = t[k][0] + t[k][1];
+      }
+  if (gnuhash && gnuhash < first)
+    first = gnuhash;
+  /* only tables between the program headers and the code, all in range */
+  if (!end || first < base_v + phoff + phnum * phent
+      || (init && end > init) || end - base_v > hi - lo)
+    return lo;
+  elf_skipped++;
+  elf_skipped_bytes += end - base_v;
+  if (debug_faults)
+    dbg ("fault-elf-tables", lo, lo + (end - base_v), init);
+  return (lo + (end - base_v) + 3) & ~3u;
+}
+
 static unsigned
 patch_range (unsigned lo, unsigned hi)
 {
   unsigned n = 0;
+  lo = elf_code_from (lo, hi);
   unsigned *a = (unsigned *) (lo & ~3u), *b = (unsigned *) (hi & ~3u);
   for (unsigned *p = a; p < b; p++)
     if (userbank_insn (p, a, b) && !literal_word (p, a, b))

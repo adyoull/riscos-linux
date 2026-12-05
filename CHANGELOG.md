@@ -8,6 +8,46 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Shared libraries' tables aren't patched (5 Dec 2026; NativeSupport 0.51, riscos-support 1.0.0095-1)
+
+From riscos-mesa (handoff 2026-12-05), on Chris Gransden's report: every
+program loading libMesaGPU 20.3.5-27 stopped on ROL (Pi 5, Dev Kit 2023)
+with "Text relocation of data symbol '' found" at offset &E7F11BFC;
+20.3.5-26 worked, and both worked on native RISC OS 5.
+
+- **Cause (scan.c):** SOManager synchronises a library from its base (the
+  ELF header) to the end of its read-execute segment, so the scan took in
+  .hash, .dynsym, .dynstr, .rel.dyn and .rel.plt as well as the code.
+  libMesaGPU 20.3.5-27's .rel.dyn has R_ARM_RELATIVE entries for
+  &0125F000, &0125F004, &0125F008 and &0125F00C (&17 between them): each
+  reads as MSREQ CPSR_sc with another such word two words away, which the
+  veneer rule takes for code. One became a UDF site (&E7F11BFC is UDF
+  #&11BC), and the loader checked base + &E7F11BFC against the data start.
+  nsscan: 4 words in 20.3.5-27, none in 20.3.5-26.
+- **Change:** patch_range starts after an ELF file's tables:
+  elf_code_from reads the program headers (PT_LOAD from offset 0,
+  PT_DYNAMIC), then the dynamic section (DT_REL/RELSZ, DT_JMPREL/PLTRELSZ,
+  DT_STRTAB/STRSZ, DT_SYMTAB, DT_HASH, DT_GNU_HASH, DT_INIT; with safe_rd,
+  as it is in the data segment, past the range synchronised), and skips
+  from the header to the end of the last table, only if they all lie
+  between the program headers and DT_INIT. .rodata after the code is still
+  scanned, as before. `*NativeSupport`: "ELF files whose tables before the
+  code were left". nsscan uses the same code (and its ELF segment note
+  read e_shentsize as the number of program headers: fixed).
+- **Tested:**
+  - nsscan: libMesaGPU 20.3.5-27 4 words before, 0 after (the skip ends at
+    &53700, .init); the other 249 programs, modules and libraries in the
+    1.0.0093 image's HardDisc4 and MesaLibs -26/-27 give the same counts
+    as before (25 ELF files skip their tables); nsscan's 22 cases pass.
+  - QEMU (cortex-a72, the 1.0.0093 generic image, MesaLibs 20.3.5-27, a
+    minimal !SharedLibs with -27's SOManager and loader): riscos-mesa's
+    mixed gpu-glestest stopped with "Text relocation of data symbol ''
+    found: MesaLibs:libMesaGPU/so/1 (offset 0xE7F105F2)" on 0.50; on
+    0.51 the libraries loaded and it ran to its own check ("Needs the
+    desktop", from the ShellCLI); `*NativeSupport` counted 4 ELF files.
+  - Not run on a Pi, and `make check` not run here (the test bed's QEMU
+    build isn't in this container).
+
 ### The pointer as the display's cursor on real hardware (2 Dec 2026; riscos-support 1.0.0094-1)
 
 Egon Rath (ROOL forum, Pi 5 8GB): the pointer is "extremely jerky",

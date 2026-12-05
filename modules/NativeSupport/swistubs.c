@@ -957,6 +957,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Never-run privileged instructions (TEQ pc, pc; LDMNE ^) made NOPs: ", ns.cond_nopped);
   line_out ("MRS reading only the flags (_swix) left to run: ", mrs_flags_left);
   line_out ("Words loaded as literals left (data, not instructions): ", literals_left);
+  line_out ("ELF files whose tables before the code were left (relocations, symbols): ", elf_skipped);
   line_out ("CP15 barriers emulated: ", ns.cp15_barriers);
   line_out ("Abort register dumps switched back without a stack: ", ns.abtdump_sw);
   line_out ("CP15 barriers replaced by ARMv7 ones: ", ns.cp15_rewritten);
