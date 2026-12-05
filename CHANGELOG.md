@@ -8,6 +8,29 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The pointer above the desktop on the Dev Kit 2023 (5 Dec 2026; riscos-support 1.0.0096-1)
+
+Chris Gransden: on the Windows Dev Kit 2023 only, the pointer vanished
+after quitting a game (buttons and position still worked) until a
+restart, and with a video from TubeSearch in Reel it showed only inside
+Reel's window.
+
+- **Cause (rol-fb.c):** since 1.0.0094-1 the pointer is the display's
+  cursor plane. With an overlay open, ov_under puts the primary plane
+  (the desktop) above the overlays: zpos OV_MAX, or 1. On msm (DPU) every
+  plane's zpos starts at 0, ordered by id, so the cursor plane went under
+  the desktop: it showed only where the desktop is see-through (the
+  video's window), and the primary is never put back, so after a game the
+  cursor stayed under it. The Pi (vc4) doesn't move its primary, and VMs
+  have no zpos.
+- **Change:** ov_find_planes notes the CRTC's cursor plane; cursor_on_top
+  sets its zpos to the top of the property's range (unless immutable or
+  already there) when the planes are found and after each ov_under
+  (desk_setup's zpos on vc4 included). Logged: "rol-fb: cursor plane N:
+  zpos M".
+- **Tested:** QEMU (virtio-gpu, no zpos: nothing changes there; the
+  1.0.0093 image boots to the desktop as before). Not run on a Dev Kit.
+
 ### Shared libraries' tables aren't patched (5 Dec 2026; NativeSupport 0.51, riscos-support 1.0.0095-1)
 
 From riscos-mesa (handoff 2026-12-05), on Chris Gransden's report: every

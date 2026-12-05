@@ -282,6 +282,7 @@ static const char *const ov_pnames[10] = { "FB_ID", "CRTC_ID", "CRTC_X", "CRTC_Y
 static unsigned ov_base;		/* zpos of the first overlay */
 static int ov_listen = -1;
 static uint32_t prim_plane, ov_zpos_ok;
+static uint32_t cur_plane;		/* the CRTC's cursor plane (the pointer) */
 /* Drivers whose primary plane must stay at the bottom (the Pi's vc4: zpos
    0, fixed; every overlay above it): with a video, the desktop goes on a
    second overlay plane above the video's, and the primary shows black. */
@@ -887,6 +888,38 @@ set_prop (uint32_t obj, const char *name, uint64_t value)
   return ioctl (drm_fd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &sp);
 }
 
+/* (riscos-support 1.0.0096-1) The pointer above everything: the cursor
+   plane's zpos at the top of its range. On the Dev Kit 2023 (msm: every
+   plane starts at zpos 0, in id order) the primary goes up to OV_MAX to
+   be over a video or a game's picture, which left the cursor under the
+   desktop: the pointer showed only through the video's window, and not
+   at all once a game had ended (the primary stays where it was put). */
+static void
+cursor_on_top (void)
+{
+  if (!cur_plane)
+    return;
+  int id = prop_id (cur_plane, "zpos", NULL);
+  if (!id)
+    return;
+  uint64_t range[2] = { 0, 0 };
+  struct drm_mode_get_property pr = { .prop_id = (uint32_t) id, .values_ptr = (uintptr_t) range,
+				      .count_values = 2 };
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPERTY, &pr) || pr.count_values < 2
+      || (pr.flags & DRM_MODE_PROP_IMMUTABLE))
+    return;
+  uint64_t now = 0;
+  prop_id (cur_plane, "zpos", &now);
+  if (now == range[1])
+    return;
+  if (set_prop (cur_plane, "zpos", range[1]))
+    fprintf (stderr, "rol-fb: cursor plane %u: zpos %llu: %s\n", cur_plane,
+	     (unsigned long long) range[1], strerror (errno));
+  else
+    fprintf (stderr, "rol-fb: cursor plane %u: zpos %llu (above the desktop and overlays)\n",
+	     cur_plane, (unsigned long long) range[1]);
+}
+
 static struct ov *
 ov_first (void)
 {
@@ -921,7 +954,7 @@ ov_find_planes (void)
   if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPLANERESOURCES, &pr))
     return;
   uint32_t first_yuv = 0;
-  prim_plane = desk_plane = 0;
+  prim_plane = desk_plane = cur_plane = 0;
   ov_npl = 0;
   for (uint32_t i = 0; i < pr.count_planes && i < 64; i++)
     {
@@ -933,6 +966,8 @@ ov_find_planes (void)
       prop_id (planes[i], "type", &type);
       if (type == 1 /* primary */ && !prim_plane)
 	prim_plane = planes[i];
+      if (type == 2 /* cursor */ && !cur_plane)
+	cur_plane = planes[i];
       unsigned fmt = 0;
       for (uint32_t f = 0; f < gp.count_format_types && f < 128; f++)
 	fmt |= fmts[f] == DRM_FORMAT_YUV420 ? OVF_YUV
@@ -960,6 +995,7 @@ ov_find_planes (void)
 	  ov_pl[ov_npl++].fmt = fmt;
 	}
     }
+  cursor_on_top ();
   if (ov_npl)
     fprintf (stderr, "rol-fb: %d overlay plane%s (first for video %u, primary %u, desktop over overlays %u), %s\n",
 	     ov_npl, ov_npl == 1 ? "" : "s", first_yuv, prim_plane, desk_plane,
@@ -1177,6 +1213,7 @@ ov_under (void)
     ov_zpos_ok = 1;
   else
     ov_zpos_ok = desk_setup () == 0;
+  cursor_on_top ();
   fprintf (stderr, "rol-fb: overlays %s the desktop%s%s\n", ov_zpos_ok ? "under" : "over",
 	   desk_on ? " (the desktop on its own plane)" : "", ov_multi ? "" : ", one at a time");
 }
