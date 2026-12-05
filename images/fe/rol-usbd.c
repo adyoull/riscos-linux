@@ -78,7 +78,8 @@ read_int (const char *dir, const char *leaf, int base)
 /* A USB joystick or gamepad goes to RISC OS, as on RISC OS itself, where
    its USB joystick drivers (Richard Walker's USBJoystick and others) drive
    it through the USB stack: Linux's HID driver (usbhid) is taken off it
-   and then, with no driver, it's given as above. Only plain controllers:
+   and then, with no driver, it's given as above (with any other driver
+   on its interfaces: a PlayStation 4 pad's sound card too). Only plain controllers:
    one whose Linux input devices have joystick or gamepad buttons
    (BTN_JOYSTICK to BTN_THUMBR, as Linux's joydev decides) and no keyboard
    or mouse among them (a keyboard with a joystick stays Linux's). Pads
@@ -165,11 +166,24 @@ release_controller (const char *n)
 	  continue;
 	t[l] = 0;
 	const char *b = strrchr (t, '/') ? strrchr (t, '/') + 1 : t;
-	int fd = -1;
-	if (!strcmp (b, "usbhid"))
-	  fd = open ("/sys/bus/usb/drivers/usbhid/unbind", O_WRONLY | O_CLOEXEC);
+	/* (every driver, not only usbhid: a PlayStation 4 pad is also a
+	   USB sound card, its headset socket, with snd-usb-audio on
+	   interfaces 0-2 and HID on 3. USBJoystick asks for the HID report
+	   descriptor with wIndex 0, as USBDriver lets it on RISC OS itself;
+	   through usbfs that claims interface 0, which failed with Linux's
+	   sound driver on it, so the pad was never a joystick. On RISC OS
+	   the whole device is RISC OS's.) */
+	char u[400];
+	snprintf (u, sizeof u, "/sys/bus/usb/drivers/%s/unbind", b);
+	int fd = open (u, O_WRONLY | O_CLOEXEC);
 	if (fd < 0 || write (fd, f->d_name, strlen (f->d_name)) < 0)
 	  left = 1;
+	else if (strcmp (b, "usbhid"))
+	  {
+	    char m[200];
+	    snprintf (m, sizeof m, "rol-usbd: %s: %s taken off too (the controller is RISC OS's)", f->d_name, b);
+	    kmsg (m);
+	  }
 	if (fd >= 0)
 	  close (fd);
       }

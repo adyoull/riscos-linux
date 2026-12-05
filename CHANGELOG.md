@@ -8,6 +8,33 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### A game controller's other drivers are taken off too (5 Dec 2026; riscos-support 1.0.0097-1)
+
+Chris Gransden: a PlayStation 4 pad on the Dev Kit 2023 showed in
+*USBDevices (rol-usbd's list of every USB device) but not in
+*USBJoystick_List; the same pad works with USBJoystick 0.26 on native
+RISC OS.
+
+- **Cause (rol-usbd.c, release_controller):** only usbhid was unbound. A
+  DualShock 4 is also a USB Audio device (headset socket): snd-usb-audio
+  on interfaces 0-2, HID on 3. With snd-usb-audio left, release_controller
+  returned 0 and the device was never given to RISC OS. Even given, it
+  would have failed: USBJoystick (c/usb, usb_get_descriptor) asks for the
+  HID report descriptor as GET_DESCRIPTOR, recipient interface, wIndex 0;
+  through usbfs that claims interface 0, which fails while a kernel
+  driver has it.
+- **Change:** every driver on a game controller's interfaces is unbound
+  (/sys/bus/usb/drivers/NAME/unbind), each one other than usbhid logged
+  to the kernel log; the whole device is then RISC OS's, as on RISC OS
+  itself. Which devices count as game controllers is unchanged.
+- **Tested:** in a chroot with a mock sysfs (a DS4's layout: snd-usb-audio
+  on 1-1:1.0-1.2, usbhid on 1-1:1.3, a gamepad input device): 1.0.0096's
+  rol-usbd unbinds usbhid only and leaves the node root's; the new one
+  unbinds all four, logs it and gives the node (uid 1000, 0660). USBJoystick
+  0.26's source read: it opens devices#interface=N;endpoint=N;nopad;noblock
+  and uses DeviceCall USBRequest, GetHandles, ClearStall and Service_USB 1,
+  all in USBLinux. Not run with a real pad.
+
 ### The pointer above the desktop on the Dev Kit 2023 (5 Dec 2026; riscos-support 1.0.0096-1)
 
 Chris Gransden: on the Windows Dev Kit 2023 only, the pointer vanished
