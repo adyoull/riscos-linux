@@ -993,9 +993,20 @@ DAC_PullEnv_ReturnError
         STR     r6, [r2, #DANode_Handler]
         STR     r7, [r2, #DANode_Workspace]
   [ MEMM_Type = "Linux"
+        ; Every area but a PMP or a sparse one is a Linux memory file (memfd)
+        ; mapped MAP_SHARED over its whole maximum size here, once: growing
+        ; and shrinking it are then ftruncate (c.LinuxC do_MoveMemory), and
+        ; another Linux process (MWC's helper for a task's threads) that
+        ; maps the file (found from /proc/PID/maps and /proc/PID/fd) sees
+        ; the same memory. Areas used
+        ; to be private anonymous memory unless doubly mapped (5.31-34).
         MOV     r6, #-1
+        TST     r4, #DynAreaFlags_PMP
+        BNE     %FT51
+        TST     r4, #DynAreaFlags_SparseMap
+        BNE     %FT51
         TST     r4, #DynAreaFlags_DoublyMapped
-        BEQ     %FT51
+        BEQ     %FT49
         Push    "r0-r5,ip"
         MOV     r0, r8
         BL      MakeTempFile
@@ -1012,6 +1023,15 @@ DAC_PullEnv_ReturnError
         CMP     r0, #-4096
         BHI     DAC_MakeTempFile_Error1
         Pull    "r0-r5,ip"
+        B       %FT51
+49      ; not doubly mapped: a file if Linux gives one, else private as before
+        Push    "r0-r3,ip"
+        MOV     r0, r3
+        MOV     r1, r5
+        MOV     r2, r8
+        BL      DA_MakeFile
+        MOV     r6, r0
+        Pull    "r0-r3,ip"
 51      STR     r6, [r2, #DANode_File]
   ]
         MOV     r7, #0                          ; initial size is zero

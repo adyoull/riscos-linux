@@ -116,6 +116,72 @@ int MakeTempFile(const char *mem_name) {
   return fd;
 }
 
+// (5.31-34) A dynamic area's own Linux memory file, mapped MAP_SHARED
+// over the area's whole maximum size at base, so that another Linux
+// process mapping the file (MWC's helper for a task's threads) sees the
+// same memory. The file's size is the area's size (do_MoveMemory grows
+// and shrinks it with ftruncate). Returns the file, or -1: the area is
+// then private anonymous memory as before, and the reason is logged.
+static void log_hex(const char *what, uint32_t v) {
+  char b[64];
+  int n = 0;
+  while (*what && n < 40) b[n++] = *what++;
+  for (int i = 28; i >= 0; i -= 4) b[n++] = "0123456789ABCDEF"[(v >> i) & 15];
+  b[n++] = '\n';
+  b[n] = 0;
+  ix_MESSAGE(2, b);
+}
+
+// File numbers below this are kept for what RISC OS uses them as: device
+// (IRQ) numbers below SIGNAL_IRQ_BASE, and Wimp slot handles, which index
+// AMBControl_ws (MaxInterrupts words). An area's file is moved above it.
+#define DA_FILE_BASE 1024
+struct rlimit { unsigned long rlim_cur, rlim_max; };
+
+int DA_MakeFile(void *base, uint32_t max, const char *name) {
+  static bool raised;
+  if (!raised) {
+    // room for a file per area above DA_FILE_BASE: the soft limit up to the
+    // hard one (often 1024 soft)
+    struct rlimit l;
+    if (ix_getrlimit(7 /* RLIMIT_NOFILE */, &l) == 0 && l.rlim_cur < l.rlim_max) {
+      l.rlim_cur = l.rlim_max > 65536 ? 65536 : l.rlim_max;
+      ix_setrlimit(7, &l);
+    }
+    raised = true;
+  }
+  // The name: a RISC OS string may end with any control character (the
+  // Wimp's clipboard area's name is MessageTrans text ending in a newline),
+  // and memfd_create wants a zero within 249 bytes.
+  char n[64];
+  int i = 0;
+  if (name) while (i < 63 && (unsigned char) name[i] >= 32) { n[i] = name[i]; ++i; }
+  n[i] = 0;
+  int fd = MakeTempFile(i ? n : 0);
+  if (fd < 0) {
+    log_hex("RISC OS: dynamic area file: memfd_create -", -fd);
+    return -1;
+  }
+  int high = ix_fcntl(fd, 1030 /* F_DUPFD_CLOEXEC */, DA_FILE_BASE);
+  ix_close(fd);
+  if (high < 0) {
+    log_hex("RISC OS: dynamic area file: no file number free above 1024 -", -high);
+    return -1;
+  }
+  fd = high;
+  void *r = mmap(base, max, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, 0);
+  if (r != base) {
+    log_hex("RISC OS: dynamic area file: mmap -", -(int) r);
+    log_hex("  at ", (uint32_t) base);
+    log_hex("  size ", max);
+    ix_close(fd);
+    // put back the reservation (no access) the area had
+    mmap(base, max, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
+    return -1;
+  }
+  return fd;
+}
+
 #define CALL_HANDLER(...)           \
         MOV     r2, pages;          \
         MOV     r3, amount;         \

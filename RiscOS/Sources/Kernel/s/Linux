@@ -17,6 +17,7 @@
         IMPORT  do_MoveMemory
         IMPORT  do_IMB
         IMPORT  MakeTempFile
+        IMPORT  DA_MakeFile
         IMPORT  do_AMBControlSWI
         IMPORT  do_DynArea_AplSpaceLimit
         IMPORT  do_DynArea_AlterFile

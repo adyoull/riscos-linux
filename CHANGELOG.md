@@ -6,6 +6,32 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-34 (built 8 Dec 2026)
+
+- **Every dynamic area is a Linux memory file** (`Kernel`, `s/ChangeDyn`
+  DynArea_Create, `c/LinuxC` DA_MakeFile; for MWC on RISC OS on Linux).
+  An area that isn't a PMP or sparse is now a memfd, named after the area,
+  mapped MAP_SHARED over its whole maximum size when it's created; growing
+  and shrinking it are ftruncate (as for application space and PMPs,
+  which already were). Another Linux process that maps the file (MWC's
+  helper process, which runs a task's threads on the other cores) sees the
+  same memory. It finds the file through /proc/PID/maps and /proc/PID/fd;
+  nothing is added to RISC OS's interface (OS_DynamicArea 11-19 are RISC
+  OS Select's), and what RISC OS programs see is unchanged: past an area's
+  end is still an abort (SIGBUS now, as a data abort).
+  - The file numbers are 1024 and up (F_DUPFD_CLOEXEC; the soft
+    RLIMIT_NOFILE is raised to the hard one, at most 65536): lower numbers
+    are device (IRQ) numbers and Wimp slot handles (AMBControl_ws has
+    MaxInterrupts words).
+  - The name passed to Linux stops at the first control character: the
+    Wimp's clipboard area is named by MessageTrans text ending in a
+    newline, and memfd_create refused it (a first build stopped at
+    WindowManager's start with "Untranslated Linux Error -1").
+  - If Linux gives no file (or no number above 1024), the area is private
+    memory as before, and the reason is logged.
+  - Sparse areas (OS_DynamicArea 9/10) and PMPs are unchanged.
+- Built with the DDE 32d in the QEMU build machine.
+
 ## 5.31-33 (built 27 Nov 2026; released as riscos-rom 5.31-33)
 
 - **IXFS: a file whose RISC OS type can't be read** (`mixed/Linux/IXSupport`,
