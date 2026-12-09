@@ -136,6 +136,7 @@ static void log_hex(const char *what, uint32_t v) {
 // (IRQ) numbers below SIGNAL_IRQ_BASE, and Wimp slot handles, which index
 // AMBControl_ws (MaxInterrupts words). An area's file is moved above it.
 #define DA_FILE_BASE 1024
+static void map_changed(void);
 struct rlimit { unsigned long rlim_cur, rlim_max; };
 
 int DA_MakeFile(void *base, uint32_t max, const char *name) {
@@ -144,9 +145,9 @@ int DA_MakeFile(void *base, uint32_t max, const char *name) {
     // room for a file per area above DA_FILE_BASE: the soft limit up to the
     // hard one (often 1024 soft)
     struct rlimit l;
-    if (ix_getrlimit(7 /* RLIMIT_NOFILE */, &l) == 0 && l.rlim_cur < l.rlim_max) {
+    if (ix_getrlimit(7 /* RLIMIT_NOFILE */, (void *) &l) == 0 && l.rlim_cur < l.rlim_max) {
       l.rlim_cur = l.rlim_max > 65536 ? 65536 : l.rlim_max;
-      ix_setrlimit(7, &l);
+      ix_setrlimit(7, (void *) &l);
     }
     raised = true;
   }
@@ -386,6 +387,7 @@ __value_in_regs struct result do_DynArea_AlterFile(int r0, int r1, int fd, struc
 
     if (mmap(da->Base, da->MaxSize, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, 0) == da->Base) {
       da->File = fd;
+      map_changed();
       if (da->Flags & DynAreaFlags_DoublyMapped) {
         mmap(da->Base - da->Size, da->Size, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, 0);
         mmap(da->Base - da->MaxSize, da->MaxSize -da->Size, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
@@ -558,6 +560,35 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
  * areas), and SparseHWM covers the highest page mapped, for removal.
  */
 
+// (5.31-35) The map generation: a word in a small shared memory file,
+// "ROL map generation" (found through /proc/PID/maps like any area), that
+// goes up by one whenever RISC OS changes what is mapped where in a way a
+// process sharing its memory (MWC's helper) can't see for itself: a PMP's
+// pages mapped, moved or unmapped (OS_DynamicArea 21, 22, 23), a PMP
+// removed, an area's file changed. Each change also wakes any futex
+// waiters on the word (shared futex). Nothing in RISC OS reads it.
+static volatile uint32_t *map_gen;
+static int map_gen_state;               // 0 not yet made, 1 made, -1 none
+
+static void map_changed(void) {
+  if (map_gen_state == 0) {
+    map_gen_state = -1;
+    int fd = MakeTempFile("ROL map generation");
+    if (fd >= 0) {
+      int high = ix_fcntl(fd, 1030 /* F_DUPFD_CLOEXEC */, DA_FILE_BASE);
+      if (high >= 0) { ix_close(fd); fd = high; }
+      if (ix_ftruncate(fd, PageSize) == 0) {
+        void *m = mmap(0, PageSize, ix_PROT_READ | ix_PROT_WRITE, ix_MAP_SHARED, fd, 0);
+        if ((uint32_t)m < (uint32_t)-4096) { map_gen = m; map_gen_state = 1; }
+      }
+      if (map_gen_state != 1) ix_close(fd);  // (the mapping keeps the file)
+    }
+  }
+  if (map_gen_state != 1) return;
+  ++*map_gen;
+  ix_futex(map_gen, 1 /* FUTEX_WAKE, shared */, 0x7FFFFFFF, 0, 0, 0);
+}
+
 #define PMP_PHYS_BASE 0x00400000u
 #define PMP_NONE      0xFFFFFFFFu
 #define FALLOC_PUNCH_HOLE_KEEP_SIZE 3
@@ -598,6 +629,11 @@ static struct pmp_rec *pmp_get(struct DANode *da) {
   if (da->File < 0) {
     int fd = MakeTempFile("RISC OS PMP");
     if (fd < 0) return 0;
+    {
+      // (5.31-35) numbered from 1024, like other areas' files
+      int high = ix_fcntl(fd, 1030 /* F_DUPFD_CLOEXEC */, DA_FILE_BASE);
+      if (high >= 0) { ix_close(fd); fd = high; }
+    }
     if (ix_ftruncate(fd, 0)) { ix_close(fd); return 0; }
     da->File = fd;
   }
@@ -652,6 +688,7 @@ const void *do_PMP_PhysOp(struct DANode *da, uint32_t *r2r3) {
   }
   r2r3[0] = (uint32_t)e;
   pmp_sync(da);
+  map_changed();
   return err;
 }
 
@@ -688,6 +725,7 @@ const void *do_PMP_LogOp(struct DANode *da, uint32_t *r2r3) {
   }
   r2r3[0] = (uint32_t)e;
   pmp_sync(da);
+  map_changed();
   return err;
 }
 
@@ -798,5 +836,6 @@ void do_PMP_Free(struct DANode *da) {
     struct pmp_rec *p = (struct pmp_rec *)phys[da->PMPMaxSize];
     phys[da->PMPMaxSize] = PMP_NONE;
     munmap(p, p->bytes);
+    map_changed();
   }
 }

@@ -6,6 +6,23 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-35 (built 9 Dec 2026)
+
+- **The map generation word** (`Kernel` c/LinuxC map_changed; for MWC on
+  RISC OS on Linux): a word in a small shared memory file, `ROL map
+  generation` (found through /proc/PID/maps), goes up by one whenever RISC
+  OS changes a mapping that a process sharing its memory can't see for
+  itself: a PMP's pages claimed, released, mapped, moved or unmapped
+  (OS_DynamicArea 21, 22), a PMP removed, an area's file changed
+  (AlterFile). Each change also does a shared FUTEX_WAKE on the word, so a
+  helper waiting on it hears at once. The file is made at the first change.
+  Nothing in RISC OS reads it; no RISC OS interface is added.
+  (`ix_futex` added to `mixed/Linux/Syscalls/GenSyscall`.)
+- **A PMP's file is numbered from 1024 too**, like other areas' (it was a
+  low number: MWC found UnixLib's PMP areas there).
+- The RLIMIT_NOFILE calls pass `void *` (Norcroft reported an error for the
+  struct pointer in 5.31-34, though the code was right).
+
 ## 5.31-34 (built 8 Dec 2026)
 
 - **Every dynamic area is a Linux memory file** (`Kernel`, `s/ChangeDyn`
