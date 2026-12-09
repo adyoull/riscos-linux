@@ -8,6 +8,29 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### A RockPro64 image (9 Dec 2026; riscos-rockpro64.img.xz, with release 1.0.0093)
+
+The owner: "add rockpro64 support"; a card image of its own (Debian's
+U-Boot on the card), to be tried by a tester.
+
+- **images/mkrockpro64.sh GENERIC.img U-BOOT-ROCKCHIP.deb OUT.img:** the
+  generic image with `usr/lib/u-boot/rockpro64-rk3399/u-boot-rockchip.bin`
+  from Debian's `u-boot-rockchip` (trixie, 2025.01-3+deb13u1, sha256
+  5dade936...) written at sector 64, as Debian's README.Debian says. It
+  checks that U-Boot ends before the first partition (sector 18718 against
+  32768) and that the gap was empty. The image is otherwise byte for byte
+  the generic one.
+- **Why it should work:** the generic 7.2 kernel already has the RK3399's
+  drivers (Rockchip VOP and dw-hdmi, dwmac, PCIe host and PHY, dw-mmc and
+  arasan eMMC, inno USB2/Type-C PHYs, dwc3, RK808 PMIC, I2S/ES8316/simple
+  card, pwm-fan, thermal); the Pinebook Pro (RK3399) runs the generic image.
+  U-Boot boots EFI/BOOT/BOOTAA64.EFI with its own device tree.
+- **Tested:** only that the result (sha256 of the image 4bebc8e2...) starts
+  in QEMU as a UEFI machine as the generic image does, and the script
+  reproduces it. Not run on a RockPro64.
+- **riscos-rockpro64.img.xz** (1.0.0093's generic image; sha256
+  8791d6dc...) joins release 1.0.0093; Updates brings it up to date.
+
 ### Every sample rate the sound card plays (9 Dec 2026; riscos-support 1.0.0098-1, riscos-harddisc 1.0.0082-1)
 
 The owner: "support all sample rates supported by a sound card under Linux".
