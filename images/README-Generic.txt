@@ -1,19 +1,20 @@
-RISC OS on Linux 1.0.0093 for 64-bit ARM machines (27 November 2026)
-====================================================================
+RISC OS on Linux 1.0.0098 for 64-bit ARM machines (9 December 2026)
+===================================================================
 One image for:
   - Raspberry Pi 3 B / 3 B+ / CM3, Zero 2 W, 4 / 400 / CM4 and 5 / 500 / CM5
     (the Pi's own firmware starts kernel8.img);
   - 64-bit ARM machines that boot from UEFI: the firmware starts
     EFI/BOOT/BOOTAA64.EFI from this partition. That covers virtual
     machines (UTM, QEMU, Parallels: on an Apple Silicon Mac the ready-made
-    "RISC OS 1.0.0093.utm" is easier) and ARM boards and servers with
+    "RISC OS 1.0.0098.utm" is easier) and ARM boards and servers with
     standard UEFI firmware (ACPI, or a device tree from the firmware).
     The Windows Dev Kit 2023 needs its own device tree: use its own image
     (riscos-wdk2023) instead;
   - Pine64's Pinebook (Allwinner A64) and Pinebook Pro (Rockchip RK3399),
-    with U-Boot (below) starting EFI/BOOT/BOOTAA64.EFI.
+    with U-Boot (below) starting EFI/BOOT/BOOTAA64.EFI. Pine64's RockPro64
+    has its own image with U-Boot already on it (riscos-rockpro64).
 
-Version 1.0, build 0093: RISC OS 5.31 (5.31-33: RISC OS Open's
+Version 1.0, build 0098: RISC OS 5.31 (5.31-36: RISC OS Open's
 sources merged into Timothy Baldwin's Linux port) with
 RISC OS Open's HardDisc4 5.30, on Debian 13 (the slim base
 Debian's own container images use, about 100 MB: no Linux desktop, no
@@ -24,6 +25,16 @@ run 32-bit ARM programs, otherwise under QEMU (slower). The start-up
 screen says "Starting RISC OS (native)..." when it runs natively.
 *NativeSupport shows what NativeSupport (the module that makes native
 running work) has done.
+
+New in build 0098 (every package update since build 0093): a smooth
+pointer on a Raspberry Pi (the display's own cursor); programs using
+MesaLibs 20.3.5-27's GPU library start again; the pointer stays visible on
+the Windows Dev Kit 2023 over games and videos; a PlayStation 4 controller
+works with USBJoystick; RISC OS can use every sample rate the sound card
+plays (up to 384 kHz); RISC OS 5.31-36 (dynamic areas shareable with
+another Linux process, groundwork for using the other cores); a
+RockPro64 image. The full list:
+https://github.com/adyoull/riscos-rolpkg/blob/main/CHANGELOG.md
 
 New in build 0093 (every package update since build 0058): printing
 through Linux's CUPS (Configure, Linux printing: printers on the network

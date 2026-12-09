@@ -8,6 +8,27 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Images 1.0.0098 (9 Dec 2026; RISC OS 5.31-36, riscos-support 1.0.0098-1, riscos-harddisc 1.0.0082-1)
+
+The owner: "Produce new images for the other boards too" (after the
+RockPro64 image), then to continue them after ROM 5.31-36.
+
+- **Images:** generic, Dev Kit 2023, UTM ("RISC OS 1.0.0098.utm") and
+  RockPro64 (the generic image with Debian's U-Boot, mkrockpro64.sh).
+- **Roots:** 1.0.0093's (rootg93, rootw93) with riscos-rom 5.31-35,
+  riscos-support 1.0.0098-1 and riscos-harddisc 1.0.0082-1 put in by
+  `mkroot98.sh` (mkroot93's, which can now start from a root directory as
+  well as an image), then `mkextras93.sh` (Debian's 11 updates since:
+  libc6, OpenSSL, D-Bus), then riscos-rom 5.31-36 by preinstall.py. Disc
+  images by mkgen93.sh / mkwdk93.sh unchanged; the UTM bundle from
+  utm-config.plist.in (5.31-36).
+- **READMEs:** 1.0.0098, 9 December, 5.31-36, "New in build 0098", the
+  RockPro64's own image.
+- **Tested (QEMU):** the generic image from AAVMF UEFI: desktop; RISC OS
+  5.31-36, LinuxAudio 0.11, NativeSupport 0.51; the UTM qcow2 from UEFI:
+  desktop, 5.31-36; the Dev Kit image with its own kernel on virt:
+  desktop, 5.31-36. Nothing on real hardware.
+
 ### A RockPro64 image (9 Dec 2026; riscos-rockpro64.img.xz, with release 1.0.0093)
 
 The owner: "add rockpro64 support"; a card image of its own (Debian's
