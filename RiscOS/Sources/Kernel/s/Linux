@@ -58,6 +58,13 @@ LookForHALCacheController
 NullOp
         MOV     pc, lr
 
+; void rol_dmb(void) - a full data memory barrier (DMB SY), for memory
+; another Linux process reads (the map generation page, c.LinuxC)
+        EXPORT  rol_dmb
+rol_dmb
+        DCI     &F57FF05F               ; DMB SY
+        MOV     pc, lr
+
 ; log2phys_result RISCOS_LogToPhys(const void *log) - no physical memory under Linux,
 ;                                                  so report an identity mapping
         EXPORT  RISCOS_LogToPhys

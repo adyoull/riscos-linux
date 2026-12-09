@@ -136,7 +136,14 @@ static void log_hex(const char *what, uint32_t v) {
 // (IRQ) numbers below SIGNAL_IRQ_BASE, and Wimp slot handles, which index
 // AMBControl_ws (MaxInterrupts words). An area's file is moved above it.
 #define DA_FILE_BASE 1024
-static void map_changed(void);
+// (5.31-36) map ring kinds (see map_changed)
+#define MAPK_MAP      1u   // pages mapped (OS_DynamicArea 22)
+#define MAPK_UNMAP    2u   // pages unmapped (22, or 21 releasing a mapped page)
+#define MAPK_POOL     4u   // a PMP's pool pages claimed or released (21)
+#define MAPK_FILE     8u   // an area's file replaced (29): remap the span
+#define MAPK_GONE    16u   // a PMP's records freed as it goes (its area is removed)
+static void map_changed(uint32_t kind);
+static void map_span(const void *start, uint32_t bytes, uint32_t kind);
 struct rlimit { unsigned long rlim_cur, rlim_max; };
 
 int DA_MakeFile(void *base, uint32_t max, const char *name) {
@@ -387,11 +394,13 @@ __value_in_regs struct result do_DynArea_AlterFile(int r0, int r1, int fd, struc
 
     if (mmap(da->Base, da->MaxSize, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, 0) == da->Base) {
       da->File = fd;
-      map_changed();
+      map_span(da->Base, da->MaxSize, 0);
       if (da->Flags & DynAreaFlags_DoublyMapped) {
         mmap(da->Base - da->Size, da->Size, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, 0);
         mmap(da->Base - da->MaxSize, da->MaxSize -da->Size, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
+        map_span(da->Base - da->MaxSize, da->MaxSize, 0);
       }
+      map_changed(MAPK_FILE);
     } else {
       // FIXME Error
     }
@@ -567,10 +576,47 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
 // pages mapped, moved or unmapped (OS_DynamicArea 21, 22, 23), a PMP
 // removed, an area's file changed. Each change also wakes any futex
 // waiters on the word (shared futex). Nothing in RISC OS reads it.
-static volatile uint32_t *map_gen;
+//
+// (5.31-36) And which addresses each change covered, in a ring of the
+// last MAP_RING changes after the word, so a helper that is up to date
+// re-maps only those (MWC's ask: a full resync is 2.5-4.3 ms). The page:
+//   +0   generation (the number of changes so far)
+//   +4   MAP_RING (64), +8 bytes per entry (16), +12 offset of entry 0 (16)
+//   +16  entries: change g (the one that made the generation g) is entry
+//        g % 64: {g, start, end (exclusive), kind}
+// kind: MAPK_* bits below. start = end = 0 when no address changed (pool
+// pages claimed only). An entry's first word is 0 while it's written and
+// g once it's whole; then a barrier, then the generation goes to g. A
+// reader that has seen generation h, now sees G <= h + 64, takes entries
+// h+1 .. G, each only if its first word is that number before and after
+// reading it (else, or if G > h + 64, it resyncs in full). One span per
+// change: a call that changes several pages covers from the lowest to
+// the highest.
+#define MAP_RING 64
+// kind: MAPK_* (at the top)
+struct map_page {
+  volatile uint32_t gen, ring, entry_bytes, entry_offset;
+  volatile uint32_t e[MAP_RING][4];
+};
+extern void rol_dmb(void);              // s.Linux: DMB SY
+static struct map_page *map_gen;
 static int map_gen_state;               // 0 not yet made, 1 made, -1 none
+static uint32_t span_lo = 0xFFFFFFFFu, span_hi, span_kind;
 
-static void map_changed(void) {
+// address range a change touches, and how (gathered until map_changed)
+static void map_span(const void *start, uint32_t bytes, uint32_t kind) {
+  uint32_t a = (uint32_t)start;
+  span_kind |= kind;
+  if (a < span_lo) span_lo = a;
+  if (a + bytes > span_hi) span_hi = a + bytes;
+}
+
+static void map_changed(uint32_t kind) {
+  uint32_t lo = span_lo, hi = span_hi, g;
+  volatile uint32_t *e;
+  kind |= span_kind;
+  span_lo = 0xFFFFFFFFu; span_hi = 0; span_kind = 0;
+  if (lo >= hi) lo = hi = 0;
   if (map_gen_state == 0) {
     map_gen_state = -1;
     int fd = MakeTempFile("ROL map generation");
@@ -579,14 +625,29 @@ static void map_changed(void) {
       if (high >= 0) { ix_close(fd); fd = high; }
       if (ix_ftruncate(fd, PageSize) == 0) {
         void *m = mmap(0, PageSize, ix_PROT_READ | ix_PROT_WRITE, ix_MAP_SHARED, fd, 0);
-        if ((uint32_t)m < (uint32_t)-4096) { map_gen = m; map_gen_state = 1; }
+        if ((uint32_t)m < (uint32_t)-4096) {
+          map_gen = m;
+          map_gen->ring = MAP_RING;
+          map_gen->entry_bytes = sizeof map_gen->e[0];
+          map_gen->entry_offset = (uint32_t)&map_gen->e[0] - (uint32_t)map_gen;
+          map_gen_state = 1;
+        }
       }
       if (map_gen_state != 1) ix_close(fd);  // (the mapping keeps the file)
     }
   }
   if (map_gen_state != 1) return;
-  ++*map_gen;
-  ix_futex(map_gen, 1 /* FUTEX_WAKE, shared */, 0x7FFFFFFF, 0, 0, 0);
+  g = map_gen->gen + 1;
+  e = map_gen->e[g % MAP_RING];
+  e[0] = 0;
+  rol_dmb();
+  e[1] = lo; e[2] = hi; e[3] = kind;
+  rol_dmb();
+  e[0] = g;
+  rol_dmb();
+  map_gen->gen = g;
+  rol_dmb();
+  ix_futex((void *)&map_gen->gen, 1 /* FUTEX_WAKE, shared */, 0x7FFFFFFF, 0, 0, 0);
 }
 
 #define PMP_PHYS_BASE 0x00400000u
@@ -653,6 +714,7 @@ static void pmp_unmap(struct DANode *da, struct pmp_rec *p, uint32_t l) {
   int32_t q = p->pool[l];
   if (q < 0) return;
   mmap(da->Base + l * PageSize, PageSize, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
+  map_span(da->Base + l * PageSize, PageSize, MAPK_UNMAP);
   p->pool[l] = -1;
   p->log[q] = -1;
 }
@@ -688,7 +750,7 @@ const void *do_PMP_PhysOp(struct DANode *da, uint32_t *r2r3) {
   }
   r2r3[0] = (uint32_t)e;
   pmp_sync(da);
-  map_changed();
+  map_changed(MAPK_POOL);
   return err;
 }
 
@@ -718,6 +780,7 @@ const void *do_PMP_LogOp(struct DANode *da, uint32_t *r2r3) {
       err = ErrorBlock_BadParameters;
       break;
     }
+    map_span(a, PageSize, MAPK_MAP);
     if (p->pool[l] >= 0 && p->pool[l] != (int32_t)q) p->log[p->pool[l]] = -1;
     p->pool[l] = q;
     p->log[q] = l;
@@ -725,7 +788,7 @@ const void *do_PMP_LogOp(struct DANode *da, uint32_t *r2r3) {
   }
   r2r3[0] = (uint32_t)e;
   pmp_sync(da);
-  map_changed();
+  map_changed(0);
   return err;
 }
 
@@ -836,6 +899,7 @@ void do_PMP_Free(struct DANode *da) {
     struct pmp_rec *p = (struct pmp_rec *)phys[da->PMPMaxSize];
     phys[da->PMPMaxSize] = PMP_NONE;
     munmap(p, p->bytes);
-    map_changed();
+    map_span(da->Base, da->MaxSize, 0);
+    map_changed(MAPK_GONE);
   }
 }

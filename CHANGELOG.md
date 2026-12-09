@@ -6,6 +6,31 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-36 (built 9 Dec 2026)
+
+- **Which addresses each map change covered** (`Kernel` c/LinuxC
+  map_changed, map_span; s/Linux rol_dmb; MWC's ask from its speed
+  review: a full resync of /proc/PID/maps after each bump takes 2.5-4.3 ms
+  under QEMU, and Strada's run had 789). The "ROL map generation" page now
+  holds, after the word, a ring of the last 64 changes: +4 64 (entries),
+  +8 16 (bytes each), +12 16 (where entry 0 is); entry g MOD 64 =
+  {g, start, end (exclusive), kind}, kind bits 1 pages mapped (reason 22),
+  2 unmapped (22, or 21 releasing a mapped page), 4 pool pages claimed or
+  released (21), 8 an area's file replaced (29), 16 a PMP's records freed
+  as it goes. One span per change, lowest to highest address; 0..0 when no
+  address changed. Written in order: the entry's first word 0, its
+  fields, its first word g, then the generation word g, with DMB SY
+  between each (rol_dmb), then the futex wake as before. A reader up to
+  date at h, seeing G <= h + 64, takes entries h+1..G, each only if its
+  first word is that number before and after reading it; otherwise it
+  resyncs in full. Nothing in RISC OS reads it; no interface added.
+- **Tested** (QEMU, the 1.0.0098 generic image with this ROM): RING36: the
+  header; a PMP's PhysOp claim (0..0, 4), LogOp map (page 3, 1), move
+  (page 3, 1), map and unmap together (pages 3..5, 3), PhysOp release of a
+  mapped page (page 5, 6); 70 more changes: the last 64 entries hold their
+  own numbers and the newest its span; removing the PMP (the whole area,
+  16). PASS. The desktop starts.
+
 ## 5.31-35 (built 9 Dec 2026)
 
 - **The map generation word** (`Kernel` c/LinuxC map_changed; for MWC on
