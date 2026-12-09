@@ -44,6 +44,7 @@ typedef unsigned long long uint64_t;
 #define ResourceFS_DeregisterFiles 0x41B41
 
 /* ARM EABI Linux system calls and constants */
+#define NR_read		3
 #define NR_write	4
 #define NR_open		5
 #define NR_close	6
@@ -144,8 +145,14 @@ static const uint16_t gain_q16[97] = {
   1039, 981, 926, 874, 825, 779, 735, 694, 655, 619, 584, 551, 521, 491, 464,
   438, 414, 390, 369, 348, 328, 310, 293, 276, 261 };
 
-static const uint32_t rates_hz[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000 };
-#define NRATES (sizeof rates_hz / sizeof rates_hz[0])
+/* The rates offered to SoundDMA: these, and (from 0.11) every rate the
+   Linux sound card plays, as rol-snd found them (/riscos/sound/rates,
+   numbers in Hz; it writes the file when it starts, so a new card's rates
+   are offered from RISC OS's next start). In order, at most MAXRATES. */
+static const uint32_t base_rates_hz[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000 };
+#define MAXRATES 24
+static uint32_t rates_hz[MAXRATES];
+static unsigned NRATES;
 
 static struct
 {
@@ -154,7 +161,7 @@ static struct
   int mute[MIX_CHANNELS];
   int32_t gain[MIX_CHANNELS];
   uint32_t scale;		/* Q16, 0 = silent; from the mixer's settings */
-  struct rate rates[NRATES];
+  struct rate rates[MAXRATES];
   void *pw;
   /* while SoundDMA has it enabled */
   volatile int enabled;
@@ -260,6 +267,57 @@ dev_irq (audiodev *d)
 {
   (void) d;
   return 0;
+}
+
+static void
+add_rate (uint32_t hz)
+{
+  if (hz < 4000 || hz > 768000 || NRATES >= MAXRATES)
+    return;
+  unsigned i = 0;
+  while (i < NRATES && rates_hz[i] < hz)
+    i++;
+  if (i < NRATES && rates_hz[i] == hz)
+    return;
+  for (unsigned j = NRATES; j > i; j--)
+    rates_hz[j] = rates_hz[j - 1];
+  rates_hz[i] = hz;
+  NRATES++;
+}
+
+static void
+set_rates (void)
+{
+  NRATES = 0;
+  for (unsigned i = 0; i < sizeof base_rates_hz / sizeof base_rates_hz[0]; i++)
+    add_rate (base_rates_hz[i]);
+  static char text[256];
+  int fd = linux_call (NR_open, (unsigned) "/riscos/sound/rates", 0 /* O_RDONLY */ | L_O_CLOEXEC, 0);
+  if (fd < 0)
+    return;
+  int n = linux_call (NR_read, (unsigned) fd, (unsigned) text, sizeof text - 1);
+  linux_call (NR_close, (unsigned) fd, 0, 0);
+  if (n <= 0)
+    return;
+  text[n] = 0;
+  uint32_t v = 0;
+  int digits = 0;
+  for (char *p = text; ; p++)
+    {
+      if (*p >= '0' && *p <= '9')
+	{
+	  v = v * 10 + (uint32_t) (*p - '0');
+	  digits = 1;
+	}
+      else
+	{
+	  if (digits)
+	    add_rate (v);
+	  v = 0, digits = 0;
+	  if (!*p)
+	    break;
+	}
+    }
 }
 
 static void
@@ -502,7 +560,9 @@ la_tick (void)
 	{
 	  la.fd = fd;
 	  la.connects++;
-	  linux_call (NR_fcntl, (unsigned) fd, L_F_SETPIPE_SZ, 65536);
+	  /* room for 50 ms and more at the fastest rate offered (384 kHz: 75K) */
+	  linux_call (NR_fcntl, (unsigned) fd, L_F_SETPIPE_SZ,
+		      rates_hz[NRATES - 1] > 160000 ? 262144 : 65536);
 	  la.clock_frac = cap;
 	}
     }
@@ -569,6 +629,7 @@ mod_init (const char *tail, int instance, void *pw)
   memset (&la, 0, sizeof la);
   la.pw = pw;
   la.fd = -1;
+  set_rates ();
   la.rate = rates_hz[0];	/* SoundDMA starts out assuming index 0 */
   for (unsigned i = 0; i < NRATES; i++)
     {

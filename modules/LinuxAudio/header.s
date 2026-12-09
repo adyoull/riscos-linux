@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"LinuxAudio"
-help:	.asciz	"LinuxAudio\t0.10 (18 Oct 2026) sound to Linux, for SoundDMA"
+help:	.asciz	"LinuxAudio\t0.11 (09 Dec 2026) sound to Linux, for SoundDMA"
 	.align	2
 commands:
 	.asciz	"LinuxAudio"

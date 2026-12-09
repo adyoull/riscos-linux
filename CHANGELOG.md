@@ -8,6 +8,32 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Every sample rate the sound card plays (9 Dec 2026; riscos-support 1.0.0098-1, riscos-harddisc 1.0.0082-1)
+
+The owner: "support all sample rates supported by a sound card under Linux".
+
+- **rol-snd** (`probe_rates`): with HW_REFINE (nothing set) it checks the
+  chosen card for 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
+  48000, 64000, 88200, 96000, 176400, 192000, 352800 and 384000 Hz, as
+  16-bit stereo or IEC958 subframes, and writes the ones it takes to
+  `/riscos/sound/rates` (only when they change; logged). It does this
+  when it starts (before RISC OS, with the device opened O_NONBLOCK) and
+  each time it opens a card. IEC958 channel status now names 176.4, 192,
+  24 and 22.05 kHz too.
+- **LinuxAudio 0.11:** the rate table it gives SoundDMA (the HAL audio
+  device's) is its usual eight (8000-96000) plus the file's rates, sorted,
+  at most 24, made when the module starts. The FIFO's pipe is 256K when a
+  rate above 160 kHz is offered (50 ms at 384 kHz is 75K).
+- A rate the card plays goes to it unresampled; others are resampled as
+  before. A different card's rates are offered from RISC OS's next start.
+- **Tested** (QEMU, virtio-sound-pci with an audiodev "none", the 1.0.0093
+  image): /riscos/sound/rates "8000 11025 16000 22050 32000 44100 48000
+  64000 88200 96000 176400 192000 384000"; Sound_SampleRate lists 13
+  rates; at index 13 rol-snd logged "playing on card 0 ... at 384000 Hz
+  (RISC OS: 384000 Hz)" and a SOUND reached it (peak 16302). Under TCG,
+  *LinuxAudio counted 200 "too slow to keep up" at 384 kHz with SoundDMA's
+  256-sample buffers (1,500 a second); not tried on hardware.
+
 ### A game controller's other drivers are taken off too (5 Dec 2026; riscos-support 1.0.0097-1)
 
 Chris Gransden: a PlayStation 4 pad on the Dev Kit 2023 showed in

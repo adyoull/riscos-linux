@@ -524,6 +524,79 @@ pcm_close (void)
   pcm.fd = -1;
 }
 
+/* (riscos-support 1.0.0098-1) The rates the card plays, as 16-bit
+   samples or as IEC958 subframes, written to /riscos/sound/rates for the
+   LinuxAudio module, which offers RISC OS these as well as its usual ones
+   (so a program can choose any rate the card has, and it plays without
+   resampling). Checked with HW_REFINE on an open device: nothing is
+   set. */
+static const char *rates_path = "/riscos/sound/rates";
+static const unsigned rate_list[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000,
+  44100, 48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000 };
+
+static void
+probe_rates (int fd, const struct card *c)
+{
+  char line[256];
+  int n = 0, count = 0;
+  for (unsigned r = 0; r < sizeof rate_list / sizeof rate_list[0]; r++)
+    for (int iec = 0; iec < 2; iec++)
+      {
+	struct snd_pcm_hw_params hw;
+	any (&hw);
+	mask_one (&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT,
+		  iec ? SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE : SNDRV_PCM_FORMAT_S16_LE);
+	interval (&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2, 2);
+	interval (&hw, SNDRV_PCM_HW_PARAM_RATE, rate_list[r], rate_list[r]);
+	if (ioctl (fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) == 0)
+	  {
+	    n += snprintf (line + n, sizeof line - n, "%s%u", count++ ? " " : "", rate_list[r]);
+	    break;
+	  }
+      }
+  if (!count)
+    return;
+  /* only when it changes: LinuxAudio reads it when it starts */
+  char old[256] = "";
+  int f = open (rates_path, O_RDONLY | O_CLOEXEC);
+  if (f >= 0)
+    {
+      ssize_t k = read (f, old, sizeof old - 1);
+      old[k > 0 ? k : 0] = 0;
+      close (f);
+    }
+  char want[260];
+  snprintf (want, sizeof want, "%s\n", line);
+  if (!strcmp (old, want))
+    return;
+  f = open (rates_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+  if (f >= 0)
+    {
+      if (write (f, want, strlen (want)) < 0)
+	logmsg ("%s: %s", rates_path, strerror (errno));
+      close (f);
+    }
+  logmsg ("card %d (%s) plays at %s Hz (for RISC OS from its next start)", c->num, c->id, line);
+}
+
+/* at start: the chosen card's rates, before RISC OS's LinuxAudio starts */
+static void
+probe_rates_now (void)
+{
+  struct card c;
+  read_config ();
+  if (choose_card (&c))
+    return;
+  char path[64];
+  snprintf (path, sizeof path, "/dev/snd/pcmC%dD%dp", c.num, c.dev);
+  int fd = open (path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0)
+    return;
+  probe_rates (fd, &c);
+  close (fd);
+}
+
 /* open the card for RATE (or the nearest it does: pcm.rate) */
 static int
 pcm_open (unsigned rate)
@@ -544,6 +617,7 @@ pcm_open (unsigned rate)
       logmsg ("%s: %s", path, strerror (errno));
       return -1;
     }
+  probe_rates (fd, &pcm.card);
   /* the rates to try: RISC OS's, then the usual ones; as 16-bit samples,
      or as IEC958 subframes, which is all an HDMI port of a Raspberry Pi
      (vc4-hdmi) takes */
@@ -598,7 +672,9 @@ pcm_open (unsigned rate)
       pcm.iec_status[1] = 0x82;
       pcm.iec_status[3] = pcm.rate == 44100 ? 0x00 : pcm.rate == 48000 ? 0x02
 	: pcm.rate == 32000 ? 0x03 : pcm.rate == 96000 ? 0x0a
-	: pcm.rate == 88200 ? 0x08 : 0x01 /* not said */;
+	: pcm.rate == 88200 ? 0x08 : pcm.rate == 176400 ? 0x0c
+	: pcm.rate == 192000 ? 0x0e : pcm.rate == 24000 ? 0x06
+	: pcm.rate == 22050 ? 0x04 : 0x01 /* not said */;
       pcm.iec_count = 0;
     }
 
@@ -786,6 +862,7 @@ main (int argc, char **argv)
 	}
     }
   chmod (fifo_path, 0666);
+  probe_rates_now ();
   static int16_t buf[65536], out[3 * 65536];
   unsigned cur_rate = 0;
   long last_look = mono_ms ();
