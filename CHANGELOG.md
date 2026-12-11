@@ -8,6 +8,36 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### One network name that follows the interface: "rol0" (11 Dec 2026; riscos-support 1.0.0100-1, riscos-rom 5.31-37)
+
+The owner asked to fix 1.0.0099's limitation: Inet$EtherType named the
+interface in use at start, so after a move (Wi-Fi to a cable) a program
+that started later (LanManFS) asked for the old one.
+
+- **rol-netd (altname_move):** the interface in use gets Linux's
+  alternative name "rol0" (rtnetlink RTM_NEWLINKPROP/RTM_DELLINKPROP,
+  IFLA_PROP_LIST/IFLA_ALT_IFNAME), taken from the old one and given to the
+  new one whenever rol-netd moves, and checked every 2 s (an adapter
+  unplugged and back). A failure is logged once and tried again when
+  something changes.
+- **init:** Inet$EtherType is "rol0" (the interface's own name if rol-netd
+  couldn't give it), so like a native driver's name it doesn't change.
+- **riscos-rom 5.31-37 (LinuxInternet):** Linux finds an interface by an
+  alternative name, but its address calls (SIOCGIFADDR and the rest) match
+  the address's label, the interface's own name, and fail; RISC OS's
+  Internet now asks those again by the own name. riscos-support 1.0.0100-1
+  depends on riscos-rom >= 5.31-37 for this.
+- **Tested** (QEMU, two network cards: QEMU's own network on eth0, a tap
+  to a host with a NetBIOS name responder and Impacket's SMB server on
+  eth1; manual address): started on eth0 with eth1's link off,
+  Inet$EtherType "rol0"; eth0's link off and eth1's on; then LanManFS 2.70
+  loaded: `*LMInfo` "Driver name : rol0", its name registered and WINPC
+  looked up on eth1's network and answered, and the connection to it
+  opened. Checked first that Linux 6.18 refuses SIOCGIFADDR by an
+  alternative name (EADDRNOTAVAIL) and answers SIOCGIFINDEX by it.
+- LanManFS still keeps the address it started with for its own name (as on
+  native when the address changes) until it's restarted.
+
 ### LanManFS finds servers (11 Dec 2026; riscos-support 1.0.0099-1)
 
 George (email): Omni/LanManFS (Steve Revill's SMB2 beta) says "server

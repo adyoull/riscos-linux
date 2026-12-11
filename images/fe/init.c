@@ -374,9 +374,12 @@ network_up (void)
   /* and the interface in use, as InetSetup sets Inet$EtherType to the
      network driver on native RISC OS: LanManFS asks for its address by
      this name (without it, "_default_", which Linux doesn't have, so
-     LanManFS's NetBIOS over IP never started) */
+     LanManFS's NetBIOS over IP never started). rol-netd gives the
+     interface it uses the alternative name "rol0" and moves it when it
+     moves (Wi-Fi to a cable), so the name, like a native driver's, stays
+     the same; the interface's own name if that didn't work. */
   if (ifn[0])
-    setenv ("RISC_OS_Inet_EtherType", ifn, 1);
+    setenv ("RISC_OS_Inet_EtherType", if_nametoindex ("rol0") ? "rol0" : ifn, 1);
   say ("\n", "");
   if (dns[0] && addr[0])
     {

@@ -63,6 +63,8 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 
 static const char *dir = "/riscos/net";
 static const char *wpa_bin = "/opt/riscos/wpa_supplicant";
@@ -928,6 +930,92 @@ wpa_scan_results (void)
   put_file ("scan", out);
 }
 
+/* --- "rol0": one name for the interface in use ---------------------------
+   RISC OS's programs know the network by one driver name, which doesn't
+   change when a cable comes or goes (LanManFS asks for its address by the
+   name in Inet$EtherType). Linux's interface changes (eth0, wlan0, a USB
+   adapter), so the one in use also gets the alternative name "rol0"
+   (rtnetlink link properties, Linux 5.5 on), moved whenever rol-netd moves
+   to another; init sets Inet$EtherType to it. Every lookup by name
+   (SIOCGIFADDR and the rest, if_nametoindex) takes an alternative name. */
+#define ROL_ALTNAME "rol0"
+
+static int
+altname_op (int type, int index)
+{
+  int fd = socket (AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  if (fd < 0)
+    return -errno;
+  struct
+  {
+    struct nlmsghdr nh;
+    struct ifinfomsg ifi;
+    char attrs[64];
+  } req;
+  memset (&req, 0, sizeof req);
+  struct rtattr *list = (struct rtattr *) req.attrs;
+  struct rtattr *name = (struct rtattr *) RTA_DATA (list);
+  name->rta_type = IFLA_ALT_IFNAME;
+  name->rta_len = RTA_LENGTH (sizeof ROL_ALTNAME);
+  memcpy (RTA_DATA (name), ROL_ALTNAME, sizeof ROL_ALTNAME);
+  list->rta_type = IFLA_PROP_LIST | NLA_F_NESTED;
+  list->rta_len = RTA_LENGTH (RTA_ALIGN (name->rta_len));
+  req.ifi.ifi_family = AF_UNSPEC;
+  req.ifi.ifi_index = index;
+  req.nh.nlmsg_type = type;
+  req.nh.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK
+                       | (type == RTM_NEWLINKPROP ? NLM_F_CREATE | NLM_F_EXCL : 0);
+  req.nh.nlmsg_len = NLMSG_LENGTH (sizeof req.ifi) + RTA_ALIGN (list->rta_len);
+  struct sockaddr_nl to = { .nl_family = AF_NETLINK };
+  int err = 0;
+  if (sendto (fd, &req, req.nh.nlmsg_len, 0, (struct sockaddr *) &to, sizeof to) < 0)
+    err = -errno;
+  else
+    {
+      char buf[512];
+      ssize_t n = recv (fd, buf, sizeof buf, 0);
+      struct nlmsghdr *h = (struct nlmsghdr *) buf;
+      if (n < 0)
+        err = -errno;
+      else if (n >= (ssize_t) NLMSG_LENGTH (sizeof (int)) && h->nlmsg_type == NLMSG_ERROR)
+        err = ((struct nlmsgerr *) NLMSG_DATA (h))->error;
+    }
+  close (fd);
+  return err;
+}
+
+/* give "rol0" to IFN (none: take it away) */
+static void
+altname_move (const char *ifn)
+{
+  static int failed_have = -1, failed_want = -1;
+  int have = (int) if_nametoindex (ROL_ALTNAME);
+  int want = ifn[0] ? (int) if_nametoindex (ifn) : 0;
+  if (have == want || (have == failed_have && want == failed_want))
+    return;   /* (a failure is tried again only when something changes) */
+  failed_have = failed_want = -1;
+  if (have > 0)
+    {
+      int e = altname_op (RTM_DELLINKPROP, have);
+      if (e)
+        {
+          netlog ("Can't take the name " ROL_ALTNAME " away: %s", strerror (-e));
+          failed_have = have, failed_want = want;
+        }
+    }
+  if (want > 0)
+    {
+      int e = altname_op (RTM_NEWLINKPROP, want);
+      if (e)
+        {
+          netlog ("Can't name %s " ROL_ALTNAME ": %s", ifn, strerror (-e));
+          failed_have = have, failed_want = want;
+        }
+      else
+        netlog ("%s is " ROL_ALTNAME " (Inet$EtherType)", ifn);
+    }
+}
+
 /* --- the main loop ----------------------------------------------------- */
 
 static struct config conf;
@@ -1104,6 +1192,7 @@ main (int argc, char **argv)
                 if_up (want_ifn, 0);
             }
           snprintf (want_ifn, sizeof want_ifn, "%s", pick);
+          altname_move (want_ifn);
           last_carrier = -1;
           applied = 0;
           if (changed)
@@ -1215,6 +1304,7 @@ main (int argc, char **argv)
         dhcp_tick (conf.hostname);
       if (now () - last_status >= 2)
         {
+          altname_move (want_ifn);   /* (an adapter unplugged and back keeps it) */
           status_write (all, !want_ifn[0] ? "" : wireless ? "wifi" : "wired");
           last_status = now ();
         }
