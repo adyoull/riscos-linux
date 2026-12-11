@@ -308,6 +308,17 @@ modules_up (void)
 static void
 network_up (void)
 {
+  /* RISC OS has no privileged ports: its programs bind to any port, such
+     as LanManFS's NetBIOS name service on UDP 137 (George: "server can't
+     be found" from LanManFS, which works on native RISC OS). Linux keeps
+     ports below 1024 for root, and RISC OS runs as "riscos". */
+  int pf = open ("/proc/sys/net/ipv4/ip_unprivileged_port_start", O_WRONLY | O_CLOEXEC);
+  if (pf >= 0)
+    {
+      if (write (pf, "0\n", 2) != 2)
+	say ("Can't open ports below 1024 to RISC OS: %s\n", strerror (errno));
+      close (pf);
+    }
   pid_t p = fork ();
   if (p == 0)
     {
@@ -323,7 +334,7 @@ network_up (void)
     return;
   /* wait (up to 12 seconds) for an address, so RISC OS starts with its
      name servers; a wired link takes a moment to come up, Wi-Fi longer */
-  char buf[2048] = "", state[32] = "", dns[100] = "", addr[32] = "", domain[64] = "";
+  char buf[2048] = "", state[32] = "", dns[100] = "", addr[32] = "", domain[64] = "", ifn[32] = "";
   for (int i = 0; i < 24; i++)
     {
       usleep (500000);
@@ -333,9 +344,10 @@ network_up (void)
       ssize_t n = read (fd, buf, sizeof buf - 1);
       close (fd);
       buf[n > 0 ? n : 0] = 0;
-      state[0] = dns[0] = addr[0] = domain[0] = 0;
+      state[0] = dns[0] = addr[0] = domain[0] = ifn[0] = 0;
       for (char *l = strtok (buf, "\n"); l; l = strtok (NULL, "\n"))
 	{
+	  if (!strncmp (l, "interface=", 10)) snprintf (ifn, sizeof ifn, "%s", l + 10);
 	  if (!strncmp (l, "state=", 6)) snprintf (state, sizeof state, "%s", l + 6);
 	  if (!strncmp (l, "dns=", 4)) snprintf (dns, sizeof dns, "%s", l + 4);
 	  if (!strncmp (l, "address=", 8)) snprintf (addr, sizeof addr, "%s", l + 8);
@@ -359,6 +371,12 @@ network_up (void)
      adds it to a name it can't find (with none, "localhost") */
   if (domain[0])
     setenv ("RISC_OS_Inet_LocalDomain", domain, 1);
+  /* and the interface in use, as InetSetup sets Inet$EtherType to the
+     network driver on native RISC OS: LanManFS asks for its address by
+     this name (without it, "_default_", which Linux doesn't have, so
+     LanManFS's NetBIOS over IP never started) */
+  if (ifn[0])
+    setenv ("RISC_OS_Inet_EtherType", ifn, 1);
   say ("\n", "");
   if (dns[0] && addr[0])
     {

@@ -8,6 +8,37 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### LanManFS finds servers (11 Dec 2026; riscos-support 1.0.0099-1)
+
+George (email): Omni/LanManFS (Steve Revill's SMB2 beta) says "server
+can't be found" under RISC OS on Linux with the server details that work
+on his native CM4.
+
+- **Two causes, both in how RISC OS's network looked to LanManFS:**
+  - LanManFS asks for its address by the interface name in
+    Inet$EtherType, or with none, the first DCI driver to start; neither
+    exists here, so it asked for "_default_", Linux had no such interface,
+    and its NetBIOS over IP never started (`*LMInfo`: "Driver name :
+    _default_"; no name query ever sent).
+  - It then binds UDP port 137 (the NetBIOS name service); Linux keeps
+    ports below 1024 for root, and RISC OS runs as "riscos".
+- **init (images/fe/init.c, network_up):** writes 0 to
+  /proc/sys/net/ipv4/ip_unprivileged_port_start (RISC OS has no
+  privileged ports), and passes the interface rol-netd is using
+  (status `interface=`) as RISC_OS_Inet_EtherType, so Inet$EtherType is
+  set as InetSetup sets it on native RISC OS.
+- **Tested** (QEMU, the 1.0.0098 generic image, a tap network to a host
+  running a NetBIOS name responder for "WINPC" and Impacket's SMB server
+  on port 139; LanManFS 2.70 from !Omni): before, Inet$EtherType unset,
+  `*LMInfo` "_default_", `*LMConnect` "Bad parameters" with no name query
+  on the wire; after, Inet$EtherType eth0, `*LMInfo` eth0, LanManFS
+  registers its name, looks up WINPC, gets the answer and opens TCP 139
+  to it (Impacket's own NetBIOS session handling then ends it: not tried
+  against Windows). Not tried with the SMB2 beta.
+- Still to do: Inet$EtherType is the interface at start; if rol-netd
+  moves to another (a cable plugged in later), LanManFS keeps the old one
+  until a restart.
+
 ### The Raspberry Pi 400's Wi-Fi (11 Dec 2026; riscos-kernel-pi 6.6.78-19)
 
 Raik (ROOL forum, Pi 400): "A WiFi interface was not found ... works native
