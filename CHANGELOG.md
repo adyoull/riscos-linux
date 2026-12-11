@@ -6,6 +6,23 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-38 (built 11 Dec 2026)
+
+- **A native network driver's name answers for the network in use**
+  (`mixed/Linux/Internet` c/main if_ioctl, if_ioctl_as). George (Pi,
+  Steve Revill's LanManFS SMB2 beta, after 1.0.0100/5.31-37): still "server
+  cannot be found"; `*LMInfo` "Driver name : ppp0", "Receive datagrams :
+  0". LanManFS takes its driver from Inet$EtherType or else the first DCI
+  driver to announce itself (the PPP module calls itself ppp0; !System has
+  it), and Linux has no ppp0, so its address call failed and its NetBIOS
+  over IP never started. An address, netmask, broadcast or destination
+  address call (SIOCGIFADDR, SIOCGIFNETMASK, SIOCGIFBRDADDR,
+  SIOCGIFDSTADDR) by a name Linux has no interface for (ENODEV) is now
+  answered for "rol0", the interface in use, as the named driver would
+  answer on native RISC OS, where it's the one network. Names Linux has
+  are answered as before, and other calls (flags) still say there's no
+  such interface.
+
 ## 5.31-37 (built 11 Dec 2026)
 
 - **An interface's alternative name works for its address**
