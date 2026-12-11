@@ -547,6 +547,34 @@ static int do_select(int *restrict r) {
 }
 
 
+// An interface's alternative name (rol-netd gives the one in use "rol0",
+// which Inet$EtherType holds): Linux finds the interface by it, but its
+// address calls match the address's label, the interface's own name, and
+// fail (EADDRNOTAVAIL). So such a call is asked again by the own name
+// (found through the index), and the caller's name put back.
+static int if_ioctl(int fd, int linux_req, struct ifreq *f)
+{
+  int result = ix_ioctl(fd, linux_req, f);
+  if (result == -ix_EADDRNOTAVAIL) {
+    struct { char name[IFNAMSIZ]; int index; char pad[12]; } q;
+    char asked[IFNAMSIZ];
+    memcpy(asked, f->ifr_name, IFNAMSIZ);
+    memset(&q, 0, sizeof q);
+    memcpy(q.name, asked, IFNAMSIZ);
+    if (ix_ioctl(fd, 0x8933 /* SIOCGIFINDEX */, &q) >= 0) {
+      int index = q.index;
+      memset(&q, 0, sizeof q);
+      q.index = index;
+      if (ix_ioctl(fd, 0x8910 /* SIOCGIFNAME */, &q) >= 0 && strncmp(q.name, asked, IFNAMSIZ) != 0) {
+        memcpy(f->ifr_name, q.name, IFNAMSIZ);
+        result = ix_ioctl(fd, linux_req, f);
+        memcpy(f->ifr_name, asked, IFNAMSIZ);
+      }
+    }
+  }
+  return result;
+}
+
 _kernel_oserror *swi_handler(int swi_no, _kernel_swi_regs *r, void *pw) {
   (void)pw;
   int result = -ix_EPROTONOSUPPORT;
@@ -844,7 +872,7 @@ _kernel_oserror *swi_handler(int swi_no, _kernel_swi_regs *r, void *pw) {
           int linux_req = req == SIOCGIFADDR ? 0x8915 : req == SIOCGIFDSTADDR ? 0x8917
                         : req == SIOCGIFBRDADDR ? 0x8919 : 0x891B;
           struct ifreq *f = (struct ifreq *)r->r[2];
-          result = ix_ioctl(r->r[0], linux_req, f);
+          result = if_ioctl(r->r[0], linux_req, f);
           if (result >= 0) sockaddr2riscos((char *)f + IFNAMSIZ);
           break;
         }

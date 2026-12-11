@@ -6,6 +6,21 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-37 (built 11 Dec 2026)
+
+- **An interface's alternative name works for its address**
+  (`mixed/Linux/Internet` c/main if_ioctl; George's LanManFS, with
+  riscos-support 1.0.0100-1). rol-netd gives the Linux interface in use
+  the alternative name "rol0" and moves it when it moves to another (Wi-Fi
+  to a cable), and Inet$EtherType holds "rol0", so the name RISC OS's
+  programs know the network by stays the same, as a native driver's does.
+  Linux finds an interface by an alternative name, but its address calls
+  (SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFDSTADDR) compare
+  the address's label, the interface's own name, and fail with
+  EADDRNOTAVAIL. Such a call is now asked again by the interface's own
+  name (SIOCGIFINDEX, then SIOCGIFNAME), and the caller's name is put
+  back.
+
 ## 5.31-36 (built 9 Dec 2026)
 
 - **Which addresses each map change covered** (`Kernel` c/LinuxC
