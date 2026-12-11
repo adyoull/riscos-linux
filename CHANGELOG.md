@@ -8,6 +8,27 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The Raspberry Pi 400's Wi-Fi (11 Dec 2026; riscos-kernel-pi 6.6.78-19)
+
+Raik (ROOL forum, Pi 400): "A WiFi interface was not found ... works native
+with 5.30". The Pi 400 (and the Compute Module 4) use the CYW43456; the Pi
+kernel carried firmware only for the 43430, 43436 and 43455, and brcmfmac
+is built in, so with no firmware there was no wlan0.
+
+- **images/kernel-6.6-pi.config:** CONFIG_EXTRA_FIRMWARE gains
+  brcm/brcmfmac43456-sdio.bin, .clm_blob and .txt, from Raspberry Pi's
+  own Debian package (RPi-Distro firmware-nonfree, commit 5d2295b6,
+  debian/added-firmware: sha256 ddf83f21..., 2dbd7d22..., 44e0bb32...;
+  the Pi 400 and CM4 names are links to these), the source of the other
+  Pi Wi-Fi firmware too. Debian's firmware-brcm80211 has no 43456 (it
+  isn't in linux-firmware). The owner chose this source.
+- **LOCALVERSION -v8-rol19**, otherwise the same configuration and tree as
+  -rol18; built with `LOCALVERSION=` on make's command line (without it
+  6.6 names itself 6.6.78-v8-rol19+).
+- **Tested:** started under QEMU as a Raspberry Pi 3 (kernel, root
+  mounted, init run); the image holds the 43456 files. Not tried on a Pi
+  400 (it can't be emulated).
+
 ### Images 1.0.0098 (9 Dec 2026; RISC OS 5.31-36, riscos-support 1.0.0098-1, riscos-harddisc 1.0.0082-1)
 
 The owner: "Produce new images for the other boards too" (after the
