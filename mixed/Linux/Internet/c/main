@@ -675,6 +675,32 @@ _kernel_oserror *swi_handler(int swi_no, _kernel_swi_regs *r, void *pw) {
     case Socket_Sendmsg_1 - Socket_00:
       result = do_sendmsg(r->r[0], (void*)r->r[1], convert_msg_flags(r->r[2]));
       break;
+    // Socket_Readv and Socket_Writev (socketreadv/socketwritev): gather and
+    // scatter I/O on a socket. LanManFS sends each SMB message with
+    // Socket_Writev (its NetBIOS header and the message), so without these
+    // it gave up straight after the NetBIOS session was set up ("Connection
+    // to server failed"; David Pitt, George Greenfield). RISC OS's struct
+    // iovec is Linux's (a 32-bit address and length).
+    case Socket_Readv - Socket_00: {
+      struct ix_msghdr msg = {
+        .msg_iov = (void *)r->r[1],
+        .msg_iovlen = r->r[2]
+      };
+      result = do_recvmsg(r->r[0], &msg, 0);
+      break;
+    }
+    case Socket_Writev - Socket_00: {
+      struct msghdr m;
+      memset(&m, 0, sizeof m);
+      m.msg_iov = (void *)r->r[1];
+      m.msg_iovlen = r->r[2];
+      result = do_sendmsg(r->r[0], &m, 0);
+      break;
+    }
+    // Socket_Gettsize (getdtablesize): how many socket numbers there are
+    case Socket_Gettsize - Socket_00:
+      result = NSOCKETS;
+      break;
     case Socket_Recvfrom - Socket_00: {
       struct ix_iovec iov = {(void*)r->r[1], r->r[2]};
       struct ix_msghdr msg = {

@@ -6,6 +6,26 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-39 (built 13 Dec 2026)
+
+- **Socket_Readv and Socket_Writev** (`mixed/Linux/Internet` c/main; and
+  Socket_Gettsize). David Pitt (ROOL forum, LanManFS 3.01, Driver name
+  rol0) and George: "Connection to server failed". Reproduced with Samba
+  4.19 on a tap network and LanManFS 2.70: the server answered the NetBIOS
+  session request (82 00 00 00) and LanManFS closed the connection 3 ms
+  later without sending its SMB negotiate; the serial log said "Unhandled
+  Internet SWI: 23", Socket_Writev, which LanManFS sends each SMB message
+  with (NetBIOS header and message). Readv and Writev go to Linux's
+  recvmsg/sendmsg with the caller's iovec array (RISC OS's struct iovec is
+  Linux's), blocking or not as the socket is; Gettsize gives the number of
+  socket numbers (512).
+- **Tested** (QEMU, the 1.0.0098 generic image with this ROM, a tap
+  network to Samba 4.19 with a guest share; LanManFS 2.70 from !Omni):
+  `*LMConnect` succeeds, `*Cat` lists the share, `*Type` reads a file, and
+  a 3,000,000-byte file copied from the share and back again is the same;
+  no "Unhandled Internet SWI" in the log. (With 5.31-38 the same set-up
+  failed with "Connection to server failed".)
+
 ## 5.31-38 (built 11 Dec 2026)
 
 - **A native network driver's name answers for the network in use**
