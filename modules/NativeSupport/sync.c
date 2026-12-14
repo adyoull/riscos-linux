@@ -480,6 +480,9 @@ orig_word (unsigned a, unsigned w, unsigned lo, unsigned hi, unsigned *orig)
 	      *orig = (w & 0xf0000000u) | 0x010f0000u | (st[0] & 0xf000u);
 	      return 1;
 	    }
+	  if (st[6] == branch_to ((unsigned) (st + 6), a + 4, 14)
+	      && msr_stub_orig (st, w & 0xf0000000u, orig))
+	    return 1;
 	}
       return 0;
     }

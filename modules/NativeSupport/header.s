@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"NativeSupport"
-help:	.asciz	"NativeSupport\t0.52 (14 Dec 2026) RISC OS for Linux, native"
+help:	.asciz	"NativeSupport\t0.53 (14 Dec 2026) RISC OS for Linux, native"
 	.align	2
 commands:
 	.asciz	"NativeSupport"

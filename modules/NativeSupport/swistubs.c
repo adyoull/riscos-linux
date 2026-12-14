@@ -310,6 +310,11 @@ mod_init (const char *tail, int instance, void *pw)
     swix_regs (OS_ReadVarVal, &v);
     nostubs = v.r[2] != 0;
   }
+  {
+    regs v = {{ (unsigned) "NativeSupport$NoMSRStubs", 0, -1, 0, 0 }};
+    swix_regs (OS_ReadVarVal, &v);
+    nomsrstubs = v.r[2] != 0;
+  }
   /* the SVC stack's megabyte, for the mode checks: we're in SVC mode on
      it now (a module starting) */
   {
@@ -884,6 +889,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Interrupt signals unblocked after a trap (a start-up hang before 0.49): ", ns.mask_freed);
   line_out ("Interrupt signals kept blocked after a trap: ", ns.mask_blocked);
   line_out ("MRS done without a signal (sites): ", ns.stubbed);
+  line_out ("MSR done without a signal (sites): ", ns.msr_stubbed);
   line_out ("PSR instructions done: ", ns.emul_psr);
   line_out ("Other privileged instructions done: ", ns.emul_priv);
   line_out ("Directory reads: ", ns.getdents);

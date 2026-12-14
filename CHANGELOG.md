@@ -8,6 +8,40 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### MSR CPSR without a signal (14 Dec 2026; riscos-support 1.0.0102-1, NativeSupport 0.53)
+
+RoWin: while a Quake 3 level loaded, *NativeSupport counted 1.3 million PSR
+instructions in 81 seconds, 1.23 million of them one site, `MSR CPSR_fsxc,
+r8` at ARMEABISupport+&2B8 (up to 50,000 a second): a signal, the handler
+and a sigreturn each, about 8% of the loading time. MRS CPSR already had a
+stub; MSR CPSR now has one too.
+
+- **The stub** (scan.c msr_stub), 7 words like an MRS stub and in the same
+  area (sync.c finds both at their 28-byte places and can put the original
+  back): `push {r0-r3, ip, lr}`, the new PSR in r1 (`and r1, Rm, #&DF` for
+  CPSR_c; `mov r1, #imm` + `bic #&20` for CPSR_c, #imm; `bic r1, Rm, #&FF00`
+  + `bic #&20` for CPSR_fsxc, as psr.c), then `add lr, pc, #0; ldr pc,
+  [pc, #-4]` to the port's SetCPSR_c_unstack or SetCPSR_fs_unstack, and `b`
+  back. That is the call the emulation fakes in the signal frame, and the
+  one the port's own PVOps code makes: the routine switches the banked sp
+  and lr, keeps user mode's mode byte, delivers an interrupt that clearing
+  I lets in, and restores r0-r3, ip and lr; the flags are kept (nothing in
+  the stub sets them).
+- Only for code in reach of the RMA stub area (RMA modules, as for MRS);
+  the ROM's emulated modules (sound, MbufManager) and application space
+  still trap. Other field masks and MSR SPSR trap as before.
+- *NativeSupport: "MSR done without a signal (sites)". Off with
+  `NativeSupport$NoStubs` or `NativeSupport$NoMSRStubs` (set before it
+  loads), for comparison.
+- **Tested under QEMU** (Cortex-A72, the 1.0.0098 image, MSRTest from
+  NativeBoot): code assembled in the RMA, called from user mode, entering
+  SVC: CPSR_fsxc with I set, CPSR_c #&DF (SYS, sp = the user sp), back to
+  SVC, flags Z and C set through fsxc, an MSRNE not taken, fsxc restoring
+  the start, CPSR_c #&10 back to user mode with the user sp: all as
+  emulated. 20,000 `MSR CPSR_fsxc` in the RMA took 0.5 us each against 22 us
+  through the trap (the same loop in application space) under emulation.
+  18 MSR sites stubbed by the desktop; it started normally.
+
 ### MbufManager on a Pi 5: LanManFS's server list (14 Dec 2026; riscos-support 1.0.0101-1, NativeSupport 0.52)
 
 David Pitt, Pi 5, LanManFS 3.01: opening the server list from the icon bar

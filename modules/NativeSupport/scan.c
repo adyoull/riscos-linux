@@ -393,6 +393,139 @@ mrs_stub (unsigned *p)
   return 1;
 }
 
+/* (0.53) MSR CPSR without a signal: a branch (same condition) to a stub
+   that does what the emulation does (psr.c emulate_psr), through the
+   port's own routine, as the port's PVOps code calls it:
+     push  {r0-r3, ip, lr}		@ the frame SetCPSR_*_unstack takes
+     and   r1, Rm, #&DF		@ MSR CPSR_c, Rm: the control byte, not T
+     mov   r0, r0
+   or, for MSR CPSR_c, #imm (unrotated):
+     mov   r1, #imm
+     bic   r1, r1, #&20
+   or, for MSR CPSR_fsxc, Rm (as psr.c: all but x, and not T):
+     bic   r1, Rm, #&FF00
+     bic   r1, r1, #&20
+   then
+     add   lr, pc, #0		@ the routine returns to lr + 4: the b
+     ldr   pc, [pc, #-4]
+     DCD   SetCPSR_c_unstack	@ (_fs_unstack for fsxc)
+     b     <the instruction after>
+   The routine takes the frame off the stack it's on, switches the banked
+   sp and lr when the mode changes, keeps user mode's mode byte (a program
+   can't leave user mode this way, as on a real processor), delivers an
+   interrupt that clearing I lets in, and puts back r0-r3, ip and lr (the
+   C entry keeps the flags: nothing here sets them). The frame goes where
+   the emulation's does, 24 bytes below sp. Seven words, as an MRS stub,
+   in the same area (sync.c finds both by their 28-byte places), so only
+   for code within reach of the RMA: the ROM's emulated modules (sound,
+   MbufManager) are beyond it and still trap. Other forms (fields other
+   than c and fsxc, MSR SPSR) trap as before. Off with NativeSupport$NoStubs
+   or NativeSupport$NoMSRStubs. Asked for by RoWin: ARMEABISupport's
+   MSR CPSR_fsxc, r8 (+&2B8) was 1.23 million signals while a Quake 3 level
+   loaded, about 8% of the time. */
+static int nomsrstubs;
+#define STUB_PUSH	0xe92d500fu	/* push {r0-r3, ip, lr} */
+#define STUB_ADDLR	0xe28fe000u	/* add lr, pc, #0 */
+#define STUB_LDRPC	0xe51ff004u	/* ldr pc, [pc, #-4] */
+
+static int
+msr_stub_words (unsigned w, unsigned *s1, unsigned *s2, unsigned *entry)
+{
+  unsigned fields = (w >> 16) & 15;
+  if ((w & 0x0ff0fff0u) == 0x0120f000u)			/* MSR CPSR_.., Rm */
+    {
+      unsigned rm = w & 15;
+      if (rm == 13 || rm == 15)
+	return 0;
+      if (fields == 1)
+	{
+	  *s1 = 0xe20010dfu | rm << 16;		/* and r1, Rm, #&DF */
+	  *s2 = 0xe1a00000u;			/* mov r0, r0 */
+	  *entry = SETCPSR_C_UNSTACK;
+	  return 1;
+	}
+      if (fields == 15)
+	{
+	  *s1 = 0xe3c01cffu | rm << 16;		/* bic r1, Rm, #&FF00 */
+	  *s2 = 0xe3c11020u;			/* bic r1, r1, #&20 */
+	  *entry = SETCPSR_FS_UNSTACK;
+	  return 1;
+	}
+      return 0;
+    }
+  if ((w & 0x0ff0f000u) == 0x0320f000u && fields == 1 && !(w & 0xf00))
+    {
+      *s1 = 0xe3a01000u | (w & 0xff);		/* mov r1, #imm */
+      *s2 = 0xe3c11020u;			/* bic r1, r1, #&20 */
+      *entry = SETCPSR_C_UNSTACK;
+      return 1;
+    }
+  return 0;
+}
+
+/* the MSR a stub stands for (sync.c, putting back copies): cond is the
+   branch's */
+static int
+msr_stub_orig (const unsigned *st, unsigned cond, unsigned *orig)
+{
+  unsigned s1 = st[1];
+  if (st[0] != STUB_PUSH || st[3] != STUB_ADDLR || st[4] != STUB_LDRPC)
+    return 0;
+  if ((s1 & 0xfff0ffffu) == 0xe20010dfu)
+    *orig = cond | 0x0121f000u | ((s1 >> 16) & 15);
+  else if ((s1 & 0xfff0ffffu) == 0xe3c01cffu)
+    *orig = cond | 0x012ff000u | ((s1 >> 16) & 15);
+  else if ((s1 & 0xffffff00u) == 0xe3a01000u)
+    *orig = cond | 0x0321f000u | (s1 & 0xff);
+  else
+    return 0;
+  return 1;
+}
+
+static int
+msr_stub (unsigned *p)
+{
+  unsigned w = *p, cond = w >> 28, s1, s2, entry;
+  if (nostubs || nomsrstubs || !ns.psr_ok || !stubs
+      || !msr_stub_words (w, &s1, &s2, &entry))
+    return 0;
+  unsigned *base = stubs, *n = &nstub, max = STUBS_SIZE / 4;
+  if (!branch_to ((unsigned) p, (unsigned) base, 14)
+      || !branch_to ((unsigned) p, (unsigned) base + STUBS_SIZE, 14))
+    return 0;
+  for (unsigned i = 0; i + 7 <= *n; i += 7)
+    if (base[i] == STUB_PUSH && base[i + 1] == s1 && base[i + 2] == s2
+	&& base[i + 5] == entry
+	&& base[i + 6] == branch_to ((unsigned) (base + i + 6), (unsigned) (p + 1), 14))
+      {
+	*p = branch_to ((unsigned) p, (unsigned) (base + i), cond);
+	ns.msr_stubbed++;
+	return 1;
+      }
+  if (*n + 7 > max)
+    {
+      ns.full++;
+      return 0;
+    }
+  unsigned *s = base + *n;
+  unsigned br = branch_to ((unsigned) p, (unsigned) s, cond);
+  unsigned back = branch_to ((unsigned) (s + 6), (unsigned) (p + 1), 14);
+  if (!br || !back)
+    return 0;
+  s[0] = STUB_PUSH;
+  s[1] = s1;
+  s[2] = s2;
+  s[3] = STUB_ADDLR;
+  s[4] = STUB_LDRPC;
+  s[5] = entry;
+  s[6] = back;
+  *n += 7;
+  lsys3 (0xf0002, (unsigned) s, (unsigned) (s + 7), 0);	/* cacheflush */
+  *p = br;
+  ns.msr_stubbed++;
+  return 1;
+}
+
 /* LDM/STM ^ of the user registers (no pc), with r13 or r14 in the list:
    in user mode a processor may trap it (QEMU, the Cortex-A72) or just do
    a plain LDM/STM (the Cortex-A78C and X1C), which loads the real r13/r14
@@ -687,6 +820,8 @@ patch_range (unsigned lo, unsigned hi)
 	   and is put back as it's written to a file (unpatch_copies) */
 	if ((*p & 0x0fff0fffu) == 0x010f0000u && (unsigned) p >= 0x20000000u
 	    && mrs_stub (p))
+	  n++;
+	else if ((unsigned) p >= 0x20000000u && msr_stub (p))
 	  n++;
 	else if (site_add (p, KIND_PSR))
 	  n++;
