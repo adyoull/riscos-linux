@@ -8,6 +8,32 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### MbufManager on a Pi 5: LanManFS's server list (14 Dec 2026; riscos-support 1.0.0101-1, NativeSupport 0.52)
+
+David Pitt, Pi 5, LanManFS 3.01: opening the server list from the icon bar
+gave "Internal error, no stack for trap handler: Internal error: undefined
+instruction at &20ACECC8", then the same at &20ACEF30.
+
+- Both addresses are in the ROM's MbufManager (+&914, +&B7C): the end of
+  two of its entry points, which clients such as LanManFS call directly:
+  `mrs lr, CPSR; tst lr, #&1C; popne {pc}; ldm sp!, {pc}^`. That is ANT's
+  26/32-bit test; the LDM ^ is the 26-bit way back.
+- NativeSupport left the ROM's modules unpatched apart from the sound
+  modules, so the MRS read the processor's own mode, which at EL0 the
+  architecture leaves UNKNOWN. On a Pi 4 (and QEMU) it reads user mode
+  (&10) and the test passes; the Pi 5's Cortex-A76 evidently gives none,
+  so the LDM ^ ran, undefined at EL0. 44 places in MbufManager do this; no
+  other ROM module does (a scan of 5.31-39).
+- **NativeSupport 0.52:** MbufManager is patched like the sound modules
+  (106 instructions: its MRS read the vcpu's mode, and its MSR CPSR_c,
+  which turned interrupts off around its lists and were ignored at EL0,
+  are done too).
+- Tested under QEMU (Cortex-A72, the 1.0.0098 image with 0.52): a session
+  opened, 200 alloc/free pairs from user mode, an alloc from SVC mode
+  returning in SVC with interrupts back on; 154 ROM instructions patched
+  (48 sound, 106 MbufManager). nsscan: all 106 are code; its 22 cases
+  pass. The Pi 5 behaviour can't be reproduced here (QEMU gives the mode).
+
 ### One network name that follows the interface: "rol0" (11 Dec 2026; riscos-support 1.0.0100-1, riscos-rom 5.31-37)
 
 The owner asked to fix 1.0.0099's limitation: Inet$EtherType named the

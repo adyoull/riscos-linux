@@ -156,8 +156,17 @@ patch_imb_full (void)
   ns.imb_full = 1;
 }
 
-/* The ROM modules emulated as disc code (the sound modules), and the
-   modules already loaded from disc */
+/* The ROM modules emulated as disc code (the sound modules, and
+   MbufManager), and the modules already loaded from disc.
+   MbufManager (0.52): its entry points, called directly by its clients
+   (LanManFS's, for one), end with ANT's 26/32-bit test
+     mrs lr, CPSR; tst lr, #&1C; popne {pc}; ldm sp!, {pc}^
+   Left alone, the MRS reads the processor's own mode, which at EL0 the
+   architecture leaves UNKNOWN: a Pi 5 (Cortex-A76) evidently gives none,
+   so it took the 26-bit way back, "LDM {pc}^", undefined at EL0 (David
+   Pitt: LanManFS 3.01's FS list, "undefined instruction at &20ACECC8").
+   Patched, its MRS reads the vcpu's mode, and its MSR CPSR_c #&10 (the
+   user-mode entries' way back to user mode) is done too. */
 static int
 title_is (unsigned base, const char *t)
 {
@@ -168,8 +177,9 @@ title_is (unsigned base, const char *t)
 static void
 patch_modules (unsigned self)
 {
-  static const char sound[5][16] = {
-    "SoundDMA", "SoundChannels", "SoundScheduler", "StringLib", "Percussion"
+  static const char sound[6][16] = {
+    "SoundDMA", "SoundChannels", "SoundScheduler", "StringLib", "Percussion",
+    "MbufManager"
   };
   regs r = {{ 12, 0, 0 }};
   for (;;)
