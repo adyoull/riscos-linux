@@ -1659,6 +1659,8 @@ fat_logs_once (void)
 	{ "/proc/asound/cards", "/run/fatlog/LOGS/sound-cards.txt" },
 	{ "/proc/asound/pcm", "/run/fatlog/LOGS/sound-devices.txt" },
 	{ "/riscos/sound/config", "/run/fatlog/LOGS/sound-config.txt" },
+	/* (riscos-support 1.0.0103-1) the cards RISC OS is offered */
+	{ "/riscos/sound/cards", "/run/fatlog/LOGS/sound-controllers.txt" },
       };
       for (unsigned k = 0; k < sizeof snd / sizeof *snd; k++)
 	if (copy_file (snd[k][0], snd[k][1]))

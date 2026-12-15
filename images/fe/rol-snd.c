@@ -20,6 +20,17 @@
  * takes over at once, and when the card in use goes, the next best one
  * plays.
  *
+ * (riscos-support 1.0.0103-1) RISC OS can also choose the card: a second
+ * thread looks at the cards each second and lists the ones that play in
+ * /riscos/sound/cards, one line each: a location (8 hex digits, the same
+ * each time the card is there: from its USB ids and name), the rates it
+ * plays (Hz), a tab and its name ("Cambridge Audio USB Audio 2.0"). The
+ * LinuxAudio module (0.12) makes each one a sound controller RISC OS can
+ * choose (Configure's Sound), as it comes and goes, and sends a header
+ * "RSNC" with the chosen one's location (0: the automatic choice above).
+ * Cards that take only 24 or 32-bit samples play too: the samples are
+ * widened here.
+ *
  *   rol-snd [-f FIFO] [-d CARD] [-v]
  *
  * Copyright (c) 2026 Andrew Youll. MIT licence. */
@@ -30,6 +41,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -197,9 +209,14 @@ card_score (int num, const char *id, const char *name)
 }
 
 /* the playback device to use: fills c; -1 if there's none */
+static int wanted_card (struct card *c);
+static uint32_t want_loc;
 static int
 choose_card (struct card *c)
 {
+  /* (1.0.0103-1) the card RISC OS chose, if it chose one */
+  if (want_loc)
+    return wanted_card (c);
   char buf[8192];
   struct card best = { .num = -1, .score = -1 };
   if (read_file ("/proc/asound/pcm", buf, sizeof buf) <= 0)
@@ -277,8 +294,10 @@ better_card (void)
 {
   struct card now = playing_card (), c;
   read_config ();
-  if (now.num < 0 || choose_card (&c))
+  if (now.num < 0)
     return 0;
+  if (choose_card (&c))
+    return want_loc != 0;	/* RISC OS's choice has gone */
   if (c.num == now.num && c.dev == now.dev)
     return 0;
   /* by name: the one named; auto: only one that scores higher (no
@@ -462,9 +481,23 @@ static struct
   snd_pcm_uframes_t period, buffer;
   struct card card;
   int iec958;			/* the card takes IEC958 subframes only */
+  int fmt;			/* (riscos-support 1.0.0103-1) F_* */
   unsigned iec_count;		/* the frame within the block of 192 */
   unsigned char iec_status[24];	/* the channel status sent with them */
 } pcm = { .fd = -1 };
+
+/* (riscos-support 1.0.0103-1) The sample formats tried, in order: 16-bit
+   (what RISC OS makes), then the wider ones a card may take instead (a
+   Cambridge Audio DacMagic Plus takes 24-bit samples only), then IEC958
+   subframes (a Raspberry Pi's HDMI ports). The samples are widened here. */
+enum { F_S16, F_S32, F_S24_3, F_S24, F_IEC, NFMT };
+static const struct { int alsa, bits, bytes; const char *name; } fmts[NFMT] = {
+  { SNDRV_PCM_FORMAT_S16_LE, 16, 4, "16-bit" },
+  { SNDRV_PCM_FORMAT_S32_LE, 32, 8, "32-bit" },
+  { SNDRV_PCM_FORMAT_S24_3LE, 24, 6, "24-bit (3 bytes)" },
+  { SNDRV_PCM_FORMAT_S24_LE, 32, 8, "24-bit" },
+  { SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE, 32, 8, "IEC958" },
+};
 
 static struct card
 playing_card (void)
@@ -534,28 +567,45 @@ static const char *rates_path = "/riscos/sound/rates";
 static const unsigned rate_list[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000,
   44100, 48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000 };
 
+/* the rates (in LINE, space-separated) a card plays in any of the formats,
+   and which formats (bits in *FMASK); the number of rates */
+static int
+rates_of (int fd, char *line, size_t size, unsigned *fmask)
+{
+  int n = 0, count = 0;
+  line[0] = 0;
+  *fmask = 0;
+  for (unsigned r = 0; r < sizeof rate_list / sizeof rate_list[0]; r++)
+    {
+      int any_fmt = 0;
+      for (int f = 0; f < NFMT; f++)
+	{
+	  struct snd_pcm_hw_params hw;
+	  any (&hw);
+	  mask_one (&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	  mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT, (unsigned) fmts[f].alsa);
+	  interval (&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2, 2);
+	  interval (&hw, SNDRV_PCM_HW_PARAM_RATE, rate_list[r], rate_list[r]);
+	  if (ioctl (fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) == 0
+	      && hw.intervals[SNDRV_PCM_HW_PARAM_RATE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL].min <= rate_list[r]
+	      && hw.intervals[SNDRV_PCM_HW_PARAM_RATE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL].max >= rate_list[r])
+	    {
+	      *fmask |= 1u << f;
+	      any_fmt = 1;
+	    }
+	}
+      if (any_fmt)
+	n += snprintf (line + n, size - (size_t) n, "%s%u", count++ ? " " : "", rate_list[r]);
+    }
+  return count;
+}
+
 static void
 probe_rates (int fd, const struct card *c)
 {
   char line[256];
-  int n = 0, count = 0;
-  for (unsigned r = 0; r < sizeof rate_list / sizeof rate_list[0]; r++)
-    for (int iec = 0; iec < 2; iec++)
-      {
-	struct snd_pcm_hw_params hw;
-	any (&hw);
-	mask_one (&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-	mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT,
-		  iec ? SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE : SNDRV_PCM_FORMAT_S16_LE);
-	interval (&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2, 2);
-	interval (&hw, SNDRV_PCM_HW_PARAM_RATE, rate_list[r], rate_list[r]);
-	if (ioctl (fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) == 0)
-	  {
-	    n += snprintf (line + n, sizeof line - n, "%s%u", count++ ? " " : "", rate_list[r]);
-	    break;
-	  }
-      }
-  if (!count)
+  unsigned fmask;
+  if (!rates_of (fd, line, sizeof line, &fmask))
     return;
   /* only when it changes: LinuxAudio reads it when it starts */
   char old[256] = "";
@@ -597,71 +647,315 @@ probe_rates_now (void)
   close (fd);
 }
 
+/* --- the cards, for RISC OS to choose from (1.0.0103-1) ------------------ */
+
+static const char *cards_path = "/riscos/sound/cards";
+struct cinfo
+{
+  int num, dev;
+  char id[32], name[96];
+  uint32_t loc, kind;
+  char rates[200];
+  unsigned fmask;
+};
+#define MAXC 16
+static struct cinfo ctab[MAXC];
+static int nctab;
+static pthread_mutex_t clock_ = PTHREAD_MUTEX_INITIALIZER;
+/* want_loc: RISC OS's choice (a location); 0: automatic */
+/* the playing card's rates, from the main thread (the scanner can't open
+   a card that's playing) */
+static struct { int num, dev; char rates[200]; unsigned fmask; } playing_rates = { -1, -1, "", 0 };
+
+static uint32_t
+fnv1a (const char *s, uint32_t h)
+{
+  for (; *s; s++)
+    h = (h ^ (unsigned char) *s) * 16777619u;
+  return h;
+}
+
+static void
+card_names (int num, char *id, size_t idn, char *name, size_t namen, char *usbid, size_t usbn)
+{
+  char p[64], cards[4096] = "";
+  snprintf (p, sizeof p, "/proc/asound/card%d/id", num);
+  id[0] = name[0] = usbid[0] = 0;
+  if (read_file (p, id, idn) > 0)
+    id[strcspn (id, "\n")] = 0;
+  snprintf (p, sizeof p, "/proc/asound/card%d/usbid", num);
+  if (read_file (p, usbid, usbn) > 0)
+    usbid[strcspn (usbid, "\n")] = 0;
+  /* the short name: /proc/asound/cards, " N [id   ]: driver - name"; for
+     a USB device, the name it gives itself (as *USBDevices shows) */
+  if (read_file ("/proc/asound/cards", cards, sizeof cards) > 0)
+    {
+      char key[16];
+      snprintf (key, sizeof key, "%2d [", num);
+      char *k = strstr (cards, key);
+      if (k && (k = strstr (k, " - ")))
+	snprintf (name, namen, "%.*s", (int) strcspn (k + 3, "\n"), k + 3);
+    }
+  if (!name[0])
+    snprintf (name, namen, "%s", id);
+}
+
+static void
+scan_cards (void)
+{
+  char buf[8192];
+  struct cinfo nl[MAXC];
+  int n = 0;
+  if (read_file ("/proc/asound/pcm", buf, sizeof buf) < 0)
+    buf[0] = 0;
+  for (char *save, *l = strtok_r (buf, "\n", &save); l; l = strtok_r (NULL, "\n", &save))
+    {
+      int num, dev, k;
+      if (sscanf (l, "%d-%d:", &num, &dev) != 2 || !strstr (l, "playback"))
+	continue;
+      for (k = 0; k < n && nl[k].num != num; k++)
+	;
+      if (k < n)
+	{
+	  if (dev < nl[k].dev)
+	    nl[k].dev = dev;
+	  continue;
+	}
+      if (n == MAXC)
+	continue;
+      memset (&nl[n], 0, sizeof nl[n]);
+      nl[n].num = num;
+      nl[n].dev = dev;
+      n++;
+    }
+  /* in card order, so that two of the same kind get the same locations
+     each time */
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && nl[j].num < nl[j - 1].num; j--)
+      {
+	struct cinfo t = nl[j];
+	nl[j] = nl[j - 1];
+	nl[j - 1] = t;
+      }
+  for (int i = 0; i < n; i++)
+    {
+      char usbid[32], key[200];
+      card_names (nl[i].num, nl[i].id, sizeof nl[i].id, nl[i].name, sizeof nl[i].name,
+		  usbid, sizeof usbid);
+      /* the location: from what the card is (its USB ids and name, or for
+	 a built-in one its id), and how many of the same came before it */
+      snprintf (key, sizeof key, "%s|%s", usbid[0] ? usbid : nl[i].id, nl[i].name);
+      nl[i].kind = fnv1a (key, 2166136261u);
+      int same = 0;
+      for (int j = 0; j < i; j++)
+	if (nl[j].kind == nl[i].kind)
+	  same++;
+      uint32_t h = fnv1a ("#", nl[i].kind) + (uint32_t) same * 0x9e3779b9u;
+      if (!(h & 0x00ffffffu))
+	h = 1;			/* &41000000 is Automatic's */
+      nl[i].loc = (h & 0x00ffffffu) | 0x41000000u;	/* HAL: software bus */
+    }
+  pthread_mutex_lock (&clock_);
+  for (int i = 0; i < n; i++)
+    {
+      struct cinfo *c = &nl[i];
+      c->fmask = 0;
+      c->rates[0] = 0;
+      for (int j = 0; j < nctab; j++)
+	if (ctab[j].num == c->num && ctab[j].loc == c->loc && ctab[j].rates[0])
+	  {
+	    snprintf (c->rates, sizeof c->rates, "%s", ctab[j].rates);
+	    c->fmask = ctab[j].fmask;
+	  }
+      if (!c->rates[0] && playing_rates.num == c->num && playing_rates.dev == c->dev)
+	{
+	  snprintf (c->rates, sizeof c->rates, "%s", playing_rates.rates);
+	  c->fmask = playing_rates.fmask;
+	}
+    }
+  pthread_mutex_unlock (&clock_);
+  for (int i = 0; i < n; i++)
+    if (!nl[i].rates[0])
+      {
+	char path[64];
+	snprintf (path, sizeof path, "/dev/snd/pcmC%dD%dp", nl[i].num, nl[i].dev);
+	int fd = open (path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+	if (fd < 0)
+	  continue;		/* busy (playing?): next time */
+	rates_of (fd, nl[i].rates, sizeof nl[i].rates, &nl[i].fmask);
+	close (fd);
+	if (nl[i].rates[0])
+	  {
+	    char f[96] = "";
+	    for (int k = 0, m = 0; k < NFMT; k++)
+	      if (nl[i].fmask & (1u << k))
+		m += snprintf (f + m, sizeof f - (size_t) m, "%s%s", m ? ", " : "", fmts[k].name);
+	    logmsg ("card %d (%s, %s): plays at %s Hz as %s; for RISC OS, controller &%08X",
+		    nl[i].num, nl[i].id, nl[i].name, nl[i].rates, f, nl[i].loc);
+	  }
+      }
+  /* the cards that play, for RISC OS */
+  char text[MAXC * 320] = "";
+  int m = 0;
+  for (int i = 0; i < n; i++)
+    if (nl[i].rates[0])
+      {
+	char nm[64];
+	snprintf (nm, sizeof nm, "%s", nl[i].name);
+	for (char *q = nm; *q; q++)
+	  if ((unsigned char) *q < 32)
+	    *q = ' ';
+	m += snprintf (text + m, sizeof text - (size_t) m, "%08X %s\t%s\n", nl[i].loc, nl[i].rates, nm);
+      }
+  static char last[MAXC * 320] = "\001";
+  if (strcmp (text, last))
+    {
+      char tmp[128];
+      snprintf (tmp, sizeof tmp, "%s.new", cards_path);
+      int f = open (tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+      if (f >= 0)
+	{
+	  int ok = write (f, text, strlen (text)) == (ssize_t) strlen (text);
+	  close (f);
+	  if (ok && rename (tmp, cards_path) == 0)
+	    snprintf (last, sizeof last, "%s", text);
+	}
+      /* gone ones, in the log */
+      for (int j = 0; j < nctab; j++)
+	{
+	  int k;
+	  for (k = 0; k < n && nl[k].loc != ctab[j].loc; k++)
+	    ;
+	  if (k == n && ctab[j].rates[0])
+	    logmsg ("card %d (%s) gone", ctab[j].num, ctab[j].name);
+	}
+    }
+  pthread_mutex_lock (&clock_);
+  memcpy (ctab, nl, sizeof nl[0] * (size_t) n);
+  nctab = n;
+  pthread_mutex_unlock (&clock_);
+}
+
+static void *
+scanner (void *arg)
+{
+  (void) arg;
+  for (;;)
+    {
+      scan_cards ();
+      sleep (1);
+    }
+  return NULL;
+}
+
+/* the card RISC OS chose (want_loc), as a struct card: 0, or -1 if it isn't
+   there */
+static int
+wanted_card (struct card *c)
+{
+  int r = -1;
+  pthread_mutex_lock (&clock_);
+  for (int i = 0; i < nctab; i++)
+    if (ctab[i].loc == want_loc && ctab[i].rates[0])
+      {
+	c->num = ctab[i].num;
+	c->dev = ctab[i].dev;
+	c->score = 1000;
+	snprintf (c->id, sizeof c->id, "%s", ctab[i].id);
+	snprintf (c->name, sizeof c->name, "%s", ctab[i].name);
+	r = 0;
+      }
+  pthread_mutex_unlock (&clock_);
+  return r;
+}
+
 /* open the card for RATE (or the nearest it does: pcm.rate) */
 static int
 pcm_open (unsigned rate)
 {
   pcm_close ();
   read_config ();
+  static int said_none;
   if (choose_card (&pcm.card))
     {
-      logmsg ("no sound card");
+      if (!said_none++)
+	logmsg (want_loc ? "the sound card RISC OS chose (&%08X) isn't there" : "no sound card", want_loc);
       return -1;
     }
+  said_none = 0;
   char path[64];
   mixer_setup (pcm.card.num);
   snprintf (path, sizeof path, "/dev/snd/pcmC%dD%dp", pcm.card.num, pcm.card.dev);
   int fd = open (path, O_RDWR | O_CLOEXEC);
+  static char said_path[64];
   if (fd < 0)
     {
-      logmsg ("%s: %s", path, strerror (errno));
+      /* once (a card taken out is tried for each buffer until the card
+	 list catches up, about a second) */
+      if (strcmp (said_path, path))
+	logmsg ("%s: %s", path, strerror (errno));
+      snprintf (said_path, sizeof said_path, "%s", path);
       return -1;
     }
+  said_path[0] = 0;
   probe_rates (fd, &pcm.card);
-  /* the rates to try: RISC OS's, then the usual ones; as 16-bit samples,
-     or as IEC958 subframes, which is all an HDMI port of a Raspberry Pi
-     (vc4-hdmi) takes */
+  {
+    char line[200];
+    unsigned fm;
+    if (rates_of (fd, line, sizeof line, &fm))
+      {
+	pthread_mutex_lock (&clock_);
+	playing_rates.num = pcm.card.num;
+	playing_rates.dev = pcm.card.dev;
+	snprintf (playing_rates.rates, sizeof playing_rates.rates, "%s", line);
+	playing_rates.fmask = fm;
+	pthread_mutex_unlock (&clock_);
+      }
+  }
+  /* the rates to try: RISC OS's, then the usual ones; in each format in
+     turn: 16-bit samples, then the wider ones (a card that takes only
+     24-bit), then IEC958 subframes, which is all an HDMI port of a
+     Raspberry Pi (vc4-hdmi) takes */
   unsigned tries[] = { rate, 48000, 44100, 32000, 96000 };
   struct snd_pcm_hw_params hw;
-  int ok = 0, iec;
-  for (iec = 0; iec < 2 && !ok; iec++)
+  int ok = 0, f;
+  for (f = 0; f < NFMT && !ok; f++)
     for (unsigned t = 0; t < sizeof tries / sizeof tries[0] && !ok; t++)
       {
 	any (&hw);
 	mask_one (&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-	mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT,
-		  iec ? SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE : SNDRV_PCM_FORMAT_S16_LE);
+	mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT, (unsigned) fmts[f].alsa);
 	mask_one (&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
 	interval (&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2, 2);
-	interval (&hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, iec ? 32 : 16, iec ? 32 : 16);
-	interval (&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, iec ? 64 : 32, iec ? 64 : 32);
+	interval (&hw, SNDRV_PCM_HW_PARAM_SAMPLE_BITS, fmts[f].bits, fmts[f].bits);
+	interval (&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS, fmts[f].bits * 2, fmts[f].bits * 2);
 	interval (&hw, SNDRV_PCM_HW_PARAM_RATE, tries[t], tries[t]);
 	/* about 10 ms periods, 4 to 8 of them */
 	unsigned per = tries[t] / 100;
 	interval (&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, per / 2, per * 2);
 	interval (&hw, SNDRV_PCM_HW_PARAM_PERIODS, 4, 8);
 	if (ioctl (fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) == 0)
-	  ok = 1 + iec;
+	  ok = 1 + f;
       }
-  for (iec = 0; iec < 2 && !ok; iec++)
+  for (f = 0; f < NFMT && !ok; f++)
     {
       /* let the card choose everything but the format */
       any (&hw);
       mask_one (&hw, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-      mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT,
-		iec ? SNDRV_PCM_FORMAT_IEC958_SUBFRAME_LE : SNDRV_PCM_FORMAT_S16_LE);
+      mask_one (&hw, SNDRV_PCM_HW_PARAM_FORMAT, (unsigned) fmts[f].alsa);
       interval (&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2, 2);
       if (ioctl (fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) == 0)
-	ok = 1 + iec;
+	ok = 1 + f;
     }
   if (!ok)
     {
-      logmsg ("%s won't take stereo as 16-bit samples or as IEC958: %s",
+      logmsg ("%s won't take stereo as 16, 24 or 32-bit samples or as IEC958: %s",
 	      path, strerror (errno));
       close (fd);
       return -1;
     }
-  pcm.iec958 = ok == 2;
+  pcm.fmt = ok - 1;
+  pcm.iec958 = pcm.fmt == F_IEC;
   pcm.rate = interval_value (&hw, SNDRV_PCM_HW_PARAM_RATE);
   pcm.period = interval_value (&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE);
   pcm.buffer = interval_value (&hw, SNDRV_PCM_HW_PARAM_BUFFER_SIZE);
@@ -695,9 +989,9 @@ pcm_open (unsigned rate)
   if (ioctl (fd, SNDRV_PCM_IOCTL_PREPARE))
     logmsg ("prepare: %s", strerror (errno));
   pcm.fd = fd;
-  logmsg ("playing on card %d (%s, %s) device %d at %u Hz%s (RISC OS: %u Hz), period %lu, buffer %lu",
+  logmsg ("playing on card %d (%s, %s) device %d at %u Hz as %s samples (RISC OS: %u Hz), period %lu, buffer %lu",
 	  pcm.card.num, pcm.card.id, pcm.card.name, pcm.card.dev, pcm.rate,
-	  pcm.iec958 ? " as IEC958" : "", rate,
+	  fmts[pcm.fmt].name, rate,
 	  (unsigned long) pcm.period, (unsigned long) pcm.buffer);
   return 0;
 }
@@ -757,10 +1051,32 @@ iec958_pack (const int16_t *s, unsigned frames, uint32_t *out)
     }
 }
 
+/* (1.0.0103-1) 16-bit samples widened for a card that wants more: OUT
+   holds FRAMES frames in format F (S32, S24_3 or S24) */
+static void
+widen (int f, const int16_t *s, unsigned frames, unsigned char *out)
+{
+  for (unsigned i = 0; i < 2 * frames; i++)
+    {
+      int32_t v = s[i];
+      if (f == F_S32)
+	((uint32_t *) out)[i] = (uint32_t) v << 16;
+      else if (f == F_S24)
+	((uint32_t *) out)[i] = (uint32_t) (v * 256);	/* sign-extended to 32 bits */
+      else			/* F_S24_3: three bytes, little-endian */
+	{
+	  uint32_t u = (uint32_t) v << 8;
+	  out[3 * i] = (unsigned char) u;
+	  out[3 * i + 1] = (unsigned char) (u >> 8);
+	  out[3 * i + 2] = (unsigned char) (u >> 16);
+	}
+    }
+}
+
 static void
 pcm_write (const int16_t *s, unsigned frames)
 {
-  if (!pcm.iec958)
+  if (pcm.fmt == F_S16)
     {
       pcm_write_raw (s, frames, 4);
       return;
@@ -769,8 +1085,11 @@ pcm_write (const int16_t *s, unsigned frames)
   while (frames && pcm.fd >= 0)
     {
       unsigned n = frames > 1024 ? 1024 : frames;
-      iec958_pack (s, n, sub);
-      if (pcm_write_raw (sub, n, 8))
+      if (pcm.fmt == F_IEC)
+	iec958_pack (s, n, sub);
+      else
+	widen (pcm.fmt, s, n, (unsigned char *) sub);
+      if (pcm_write_raw (sub, n, (unsigned) fmts[pcm.fmt].bytes))
 	return;
       s += 2 * n;
       frames -= n;
@@ -863,6 +1182,9 @@ main (int argc, char **argv)
     }
   chmod (fifo_path, 0666);
   probe_rates_now ();
+  pthread_t th;
+  if (pthread_create (&th, NULL, scanner, NULL))
+    logmsg ("can't start the card list: %s", strerror (errno));
   static int16_t buf[65536], out[3 * 65536];
   unsigned cur_rate = 0;
   long last_look = mono_ms ();
@@ -885,13 +1207,33 @@ main (int argc, char **argv)
 	logmsg ("RISC OS connected");
       for (;;)
 	{
-	  uint32_t h[3];
-	  if (read_all (fd, h, sizeof h) <= 0)
+	  uint32_t h[4];
+	  if (read_all (fd, h, 12) <= 0)
 	    break;
-	  if (h[0] != 0x444E5352 || h[2] > sizeof buf || (h[2] & 3))
+	  /* "RSND": rate, bytes; (1.0.0103-1) "RSNC": also the card RISC
+	     OS chose (a location from /riscos/sound/cards; 0: automatic) */
+	  uint32_t loc = 0;
+	  if (h[0] == 0x434E5352)
+	    {
+	      if (read_all (fd, &h[3], 4) <= 0)
+		break;
+	      loc = h[3];
+	    }
+	  else if (h[0] != 0x444E5352)
+	    h[2] = ~0u;
+	  if (h[2] > sizeof buf || (h[2] & 3))
 	    {
 	      logmsg ("bad stream from RISC OS: starting again");
 	      break;
+	    }
+	  if (loc != want_loc)
+	    {
+	      want_loc = loc;
+	      if (loc)
+		logmsg ("RISC OS chose sound card &%08X", loc);
+	      else
+		logmsg ("RISC OS chose the automatic choice of sound card");
+	      pcm_close ();
 	    }
 	  if (read_all (fd, buf, h[2]) <= 0)
 	    break;

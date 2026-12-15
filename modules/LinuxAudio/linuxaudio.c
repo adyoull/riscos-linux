@@ -22,6 +22,18 @@
  *
  * Linux calls are made with the port's IXSupport_LinuxSyscall SWI.
  *
+ * (0.12) Each Linux sound card that plays is a controller of its own too,
+ * named as the card names itself (for a USB one, as *USBDevices shows it),
+ * with the rates it plays, as rol-snd lists them in /riscos/sound/cards
+ * (looked at each second): one plugged in is added, one taken out is
+ * removed, as SoundDMA expects of hardware that comes and goes, and
+ * Configure's Sound offers them all. The first controller, "Automatic",
+ * is the one there was before: rol-snd's own choice of card, changing to a
+ * USB card when one is plugged in. Each buffer's header then says which
+ * the active one is ("RSNC", 16 bytes: the controller's location, 0 for
+ * Automatic). Without that file (an older rol-snd) there is only Automatic
+ * and the old header.
+ *
  * It also registers SharedSound's Messages file in ResourceFS, so that RISC
  * OS Open's SharedSound (from its Pi ROM: the port's ROM hasn't got it) can
  * be loaded from disc.
@@ -154,9 +166,27 @@ static const uint32_t base_rates_hz[] = { 8000, 11025, 16000, 22050, 32000, 4410
 static uint32_t rates_hz[MAXRATES];
 static unsigned NRATES;
 
-static struct
+/* (0.12) the controllers: 0 is Automatic (rates_hz), then one per card */
+#define MAXCARDS 8
+struct ctl
 {
   audiodev dev;
+  struct rate rates[MAXRATES];
+  uint32_t hz[MAXRATES];
+  unsigned n;
+  uint32_t loc;			/* 0 for Automatic */
+  char desc[64];
+  int registered;
+  char line[160];		/* its line of /riscos/sound/cards */
+};
+
+static struct
+{
+  struct ctl ctl[1 + MAXCARDS];
+  struct ctl *active;		/* the one SoundDMA is using */
+  int cards_mode;		/* rol-snd lists the cards: "RSNC" headers */
+  char cards_text[1024];	/* /riscos/sound/cards as last read */
+  unsigned last_scan, idle_ticks;
   mixerdev mixer;
   int mute[MIX_CHANNELS];
   int32_t gain[MIX_CHANNELS];
@@ -320,12 +350,18 @@ set_rates (void)
     }
 }
 
+static struct ctl *
+ctl_of (audiodev *d)
+{
+  return (struct ctl *) d;	/* dev is the first member */
+}
+
 static void
 dev_set_rate (audiodev *d, uint32_t index)
 {
-  (void) d;
-  if (index < NRATES)
-    la.rate = rates_hz[index];
+  struct ctl *c = ctl_of (d);
+  if (index < c->n)
+    la.rate = c->hz[index];
 }
 
 static void
@@ -341,11 +377,11 @@ static oserror *
 dev_custom_dma_enable (audiodev *d, uint32_t size, void *b0, void *b1,
 		       void *param, fill_fn fill)
 {
-  (void) d;
+  la.active = ctl_of (d);
   if (size > la.bufsize || !la.out)
     {
       rma_free (la.out);
-      la.out = rma_claim (size + 12);
+      la.out = rma_claim (size + 16);
       if (!la.out)
 	return ERR (no_memory);
     }
@@ -469,19 +505,22 @@ fill_next (void)
   la.next ^= 1;
   la.fill (i, la.param);
   uint32_t *h = (uint32_t *) la.out;
-  h[0] = 0x444E5352;		/* "RSND" */
+  unsigned hl = la.cards_mode ? 16 : 12;
+  h[0] = la.cards_mode ? 0x434E5352 : 0x444E5352;	/* "RSNC" : "RSND" */
   h[1] = la.rate;
   h[2] = la.bufsize;
+  if (la.cards_mode)
+    h[3] = la.active ? la.active->loc : 0;
   if (la.scale == 65536)
-    memcpy (la.out + 12, la.buf[i], la.bufsize);
+    memcpy (la.out + hl, la.buf[i], la.bufsize);
   else
     {
       const int16_t *in = (const int16_t *) la.buf[i];
-      int16_t *o = (int16_t *) (la.out + 12);
+      int16_t *o = (int16_t *) (la.out + hl);
       for (uint32_t n = 0; n < la.bufsize / 2; n++)
 	o[n] = (int16_t) ((in[n] * (int32_t) la.scale) >> 16);
     }
-  la.out_len = la.bufsize + 12;
+  la.out_len = la.bufsize + hl;
   la.out_done = 0;
 }
 
@@ -517,19 +556,38 @@ void
 la_tick_irq (void)
 {
   la.ticks++;
-  if (!la.enabled || la.callback_pending)
+  if (la.callback_pending)
     return;
+  if (!la.enabled && ++la.idle_ticks < 100)
+    return;
+  la.idle_ticks = 0;
   la.callback_pending = 1;
   regs r = {{ (unsigned) la_callback, (unsigned) la.pw }};
   if (swix_regs (OS_AddCallBack, &r))
     la.callback_pending = 0;
 }
 
+static void scan_cards (void);
+static void la_work (void);
 void la_tick (void);
 void
 la_tick (void)
 {
   la.callback_pending = 0;
+  la_work ();
+  /* (0.12) the cards, each second: after the work, as a controller taken
+     away may be the one SoundDMA is using (it then turns it off) */
+  unsigned now = monotonic ();
+  if (now - la.last_scan >= 100)
+    {
+      la.last_scan = now;
+      scan_cards ();
+    }
+}
+
+static void
+la_work (void)
+{
   if (!la.enabled || !la.fill)
     return;
   unsigned now = monotonic ();
@@ -545,8 +603,8 @@ la_tick (void)
      (plus enough to fill the FIFO when it's just been opened). A machine
      too slow to keep up loses sound, not its responsiveness. */
   uint32_t target = la.rate * frame_bytes / 20;	/* ~50 ms in the FIFO */
-  if (target < 2 * (la.bufsize + 12))
-    target = 2 * (la.bufsize + 12);
+  if (target < 2 * (la.bufsize + 16))
+    target = 2 * (la.bufsize + 16);
   la.clock_frac += la.rate * elapsed / 100;
   uint32_t cap = target / frame_bytes + buf_frames;
   if (la.clock_frac > cap)
@@ -562,7 +620,7 @@ la_tick (void)
 	  la.connects++;
 	  /* room for 50 ms and more at the fastest rate offered (384 kHz: 75K) */
 	  linux_call (NR_fcntl, (unsigned) fd, L_F_SETPIPE_SZ,
-		      rates_hz[NRATES - 1] > 160000 ? 262144 : 65536);
+		      262144);
 	  la.clock_frac = cap;
 	}
     }
@@ -612,6 +670,202 @@ la_tick (void)
     }
 }
 
+/* --- the controllers (0.12) --------------------------------------------- */
+
+static int
+same_bytes (const char *a, const char *b, unsigned n)
+{
+  while (n--)
+    if (*a++ != *b++)
+      return 0;
+  return 1;
+}
+
+static int
+same_str (const char *a, const char *b)
+{
+  while (*a && *a == *b)
+    a++, b++;
+  return *a == *b;
+}
+
+static void
+ctl_fill (struct ctl *c, const char *desc, uint32_t loc)
+{
+  audiodev *d = &c->dev;
+  memset (d, 0, sizeof *d);
+  if (desc != c->desc)
+    {
+      unsigned k = 0;
+      while (desc[k] && k < sizeof c->desc - 1)
+	c->desc[k] = desc[k], k++;
+      c->desc[k] = 0;
+    }
+  c->loc = loc;
+  for (unsigned i = 0; i < c->n; i++)
+    {
+      c->rates[i].freq1024 = c->hz[i] * 1024;
+      c->rates[i].period = (uint8_t) ((1000000 + c->hz[i] / 2) / c->hz[i]);
+    }
+  d->type = HALDeviceType_Audio_AudC;
+  d->id = 0x7f00;
+  /* SoundDMA's name for it, SoundDMA#HAL_7F00_<location>: Automatic keeps
+     the one it always had; a card's is the same each time it's there */
+  d->location = loc ? loc : HALDeviceBus_Soft_Hyper;
+  d->version = 3 << 16;
+  d->description = c->desc;
+  d->activate = dev_activate;
+  d->deactivate = dev_nothing;
+  d->reset = dev_nothing;
+  d->sleep = dev_sleep;
+  d->device = -1;
+  d->testirq = dev_testirq;
+  d->clearirq = dev_nothing;
+  d->mixer = &la.mixer;
+  d->channels_out = 1;
+  d->channels_in = 0;
+  d->pre_enable = dev_enable;
+  d->post_enable = dev_enable;
+  d->pre_disable = dev_pre_disable;
+  d->post_disable = dev_nothing;
+  d->irq_handle = dev_irq;
+  d->num_rates = c->n;
+  d->rate_table = c->rates;
+  d->set_rate = dev_set_rate;
+  d->custom_dma_enable = dev_custom_dma_enable;
+  d->flags = AudioFlag_StereoReverse | AudioFlag_Synchronous;
+  d->min_buff_size = 1024;
+  d->buff_align = 16;
+}
+
+static oserror *
+hw (unsigned reason, void *device)
+{
+  regs r = {{ (unsigned) device }};
+  r.r[8] = reason;		/* OS_Hardware 2: add a device; 3: remove one */
+  return swix_regs (OS_Hardware, &r);
+}
+
+static void
+ctl_remove (struct ctl *c)
+{
+  if (!c->registered)
+    return;
+  c->registered = 0;
+  hw (3, &c->dev);		/* SoundDMA lets go (turning sound off if it was this) */
+  if (la.active == c)
+    la.active = 0;
+  c->line[0] = 0;
+}
+
+/* one line of /riscos/sound/cards into a free controller: "LOC RATE ...\tNAME" */
+static void
+ctl_add (const char *l, unsigned len)
+{
+  struct ctl *c = 0;
+  for (unsigned i = 1; i <= MAXCARDS && !c; i++)
+    if (!la.ctl[i].registered)
+      c = &la.ctl[i];
+  if (!c || len >= sizeof c->line)
+    return;
+  memcpy (c->line, l, len);
+  c->line[len] = 0;
+  uint32_t loc = 0;
+  unsigned i = 0;
+  for (; i < len; i++)
+    {
+      char ch = l[i];
+      if (ch >= '0' && ch <= '9')
+	loc = loc << 4 | (uint32_t) (ch - '0');
+      else if (ch >= 'A' && ch <= 'F')
+	loc = loc << 4 | (uint32_t) (ch - 'A' + 10);
+      else if (ch >= 'a' && ch <= 'f')
+	loc = loc << 4 | (uint32_t) (ch - 'a' + 10);
+      else
+	break;
+    }
+  c->n = 0;
+  uint32_t v = 0;
+  int digits = 0;
+  for (; i <= len; i++)
+    {
+      char ch = i < len ? l[i] : '\t';
+      if (ch >= '0' && ch <= '9')
+	v = v * 10 + (uint32_t) (ch - '0'), digits = 1;
+      else
+	{
+	  if (digits && v >= 4000 && v <= 768000 && c->n < MAXRATES)
+	    c->hz[c->n++] = v;	/* (in order already) */
+	  v = 0, digits = 0;
+	  if (ch == '\t')
+	    break;		/* the name follows */
+	}
+    }
+  if (!loc || !c->n || i >= len)
+    return;
+  char name[64];
+  unsigned k = 0;
+  for (i++; i < len && k < sizeof name - 1; i++)
+    name[k++] = l[i];
+  name[k] = 0;
+  ctl_fill (c, name, loc);
+  if (hw (2, &c->dev) == 0)
+    c->registered = 1;
+}
+
+/* /riscos/sound/cards: add the cards that came, remove the ones that went */
+static void
+scan_cards (void)
+{
+  static char text[1024];
+  int fd = linux_call (NR_open, (unsigned) "/riscos/sound/cards", 0 | L_O_CLOEXEC, 0);
+  if (fd < 0)
+    return;			/* an older rol-snd: Automatic only */
+  int n = linux_call (NR_read, (unsigned) fd, (unsigned) text, sizeof text - 1);
+  linux_call (NR_close, (unsigned) fd, 0, 0);
+  if (n < 0)
+    return;
+  text[n] = 0;
+  la.cards_mode = 1;
+  if (same_str (text, la.cards_text))
+    return;
+  memcpy (la.cards_text, text, (unsigned) n + 1);
+  /* the ones gone (or changed) */
+  for (unsigned i = 1; i <= MAXCARDS; i++)
+    {
+      struct ctl *c = &la.ctl[i];
+      if (!c->registered)
+	continue;
+      int found = 0;
+      for (const char *l = text; *l; )
+	{
+	  unsigned len = 0;
+	  while (l[len] && l[len] != '\n')
+	    len++;
+	  if (len == strlen (c->line) && same_bytes (l, c->line, len))
+	    found = 1;
+	  l += len + (l[len] == '\n');
+	}
+      if (!found)
+	ctl_remove (c);
+    }
+  /* the new ones */
+  for (const char *l = text; *l; )
+    {
+      unsigned len = 0;
+      while (l[len] && l[len] != '\n')
+	len++;
+      int have = 0;
+      for (unsigned i = 1; i <= MAXCARDS; i++)
+	if (la.ctl[i].registered && len == strlen (la.ctl[i].line)
+	    && same_bytes (l, la.ctl[i].line, len))
+	  have = 1;
+      if (!have && len)
+	ctl_add (l, len);
+      l += len + (l[len] == '\n');
+    }
+}
+
 /* --- module ---------------------------------------------------------------- */
 
 extern void la_ticker (void);
@@ -631,11 +885,10 @@ mod_init (const char *tail, int instance, void *pw)
   la.fd = -1;
   set_rates ();
   la.rate = rates_hz[0];	/* SoundDMA starts out assuming index 0 */
+  struct ctl *a = &la.ctl[0];
+  a->n = NRATES;
   for (unsigned i = 0; i < NRATES; i++)
-    {
-      la.rates[i].freq1024 = rates_hz[i] * 1024;
-      la.rates[i].period = (uint8_t) ((1000000 + rates_hz[i] / 2) / rates_hz[i]);
-    }
+    a->hz[i] = rates_hz[i];
   la.scale = 65536;
   mixerdev *m = &la.mixer;
   m->type = HALDeviceType_Audio_Mixer;
@@ -650,40 +903,14 @@ mod_init (const char *tail, int instance, void *pw)
   m->device = -1;
   m->testirq = mix_testirq;
   m->clearirq = mix_nothing;
-  m->controller = &la.dev;
+  m->controller = &a->dev;
   m->nchannels = MIX_CHANNELS;
   m->get_features = mix_get_features;
   m->set_mix = mix_set_mix;
   m->get_mix = mix_get_mix;
   m->get_mix_limits = mix_get_mix_limits;
-  audiodev *d = &la.dev;
-  d->type = HALDeviceType_Audio_AudC;
-  d->id = 0x7f00;
-  d->location = HALDeviceBus_Soft_Hyper;
-  d->version = 3 << 16;
-  d->description = "RISC OS for Linux sound (to the Linux host)";
-  d->activate = dev_activate;
-  d->deactivate = dev_nothing;
-  d->reset = dev_nothing;
-  d->sleep = dev_sleep;
-  d->device = -1;
-  d->testirq = dev_testirq;
-  d->clearirq = dev_nothing;
-  d->mixer = m;
-  d->channels_out = 1;
-  d->channels_in = 0;
-  d->pre_enable = dev_enable;
-  d->post_enable = dev_enable;
-  d->pre_disable = dev_pre_disable;
-  d->post_disable = dev_nothing;
-  d->irq_handle = dev_irq;
-  d->num_rates = NRATES;
-  d->rate_table = la.rates;
-  d->set_rate = dev_set_rate;
-  d->custom_dma_enable = dev_custom_dma_enable;
-  d->flags = AudioFlag_StereoReverse | AudioFlag_Synchronous;
-  d->min_buff_size = 1024;
-  d->buff_align = 16;
+  ctl_fill (a, "Automatic: the best Linux sound device", 0);
+  audiodev *d = &a->dev;
 
   /* SharedSound's messages, for the Pi ROM's SharedSound (see header.s) */
   r = (regs) {{ (unsigned) la_resources () }};
@@ -712,6 +939,12 @@ mod_init (const char *tail, int instance, void *pw)
 	  r.r[8] = 3;
 	  swix_regs (OS_Hardware, &r);
 	}
+      else
+	{
+	  a->registered = 1;
+	  la.last_scan = monotonic ();
+	  scan_cards ();		/* the cards there now, before *Audio in the boot */
+	}
     }
   if (e)
     {
@@ -727,10 +960,9 @@ oserror *
 mod_final (int fatal)
 {
   (void) fatal;
-  regs r = {{ (unsigned) &la.dev }};
-  r.r[8] = 3;			/* OS_Hardware 3: remove device (SoundDMA lets go) */
-  swix_regs (OS_Hardware, &r);
-  r = (regs) {{ (unsigned) &la.mixer }};
+  for (unsigned i = MAXCARDS + 1; i-- > 0; )
+    ctl_remove (&la.ctl[i]);	/* OS_Hardware 3: SoundDMA lets go */
+  regs r = {{ (unsigned) &la.mixer }};
   r.r[8] = 3;
   swix_regs (OS_Hardware, &r);
   la.enabled = 0;
@@ -781,6 +1013,20 @@ mod_command (int index, const char *tail, int argc)
   else
     write0 ("sound off");
   newline ();
+  for (unsigned i = 0; i <= MAXCARDS; i++)
+    if (la.ctl[i].registered)
+      {
+	write0 (la.active == &la.ctl[i] ? "Controller: * " : "Controller:   ");
+	write0 (la.ctl[i].desc);
+	write0 (" (");
+	write_dec (la.ctl[i].n);
+	write0 (" rates, ");
+	write_dec (la.ctl[i].hz[0]);
+	write0 (" to ");
+	write_dec (la.ctl[i].hz[la.ctl[i].n - 1]);
+	write0 (" Hz)");
+	newline ();
+      }
   write0 ("Buffers sent: ");
   write_dec (la.sent);
   write0 (", dropped: ");

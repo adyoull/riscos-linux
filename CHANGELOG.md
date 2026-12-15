@@ -8,6 +8,58 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Sound: every Linux sound card a RISC OS controller, by its own name and rates, as it comes and goes (15 Dec 2026; riscos-support 1.0.0103-1, riscos-harddisc 1.0.0083-1: rol-snd, LinuxAudio 0.12)
+
+Chris Gransden, Windows Dev Kit 2023 with USB sound devices (Behringer
+UCA222, Sound Blaster Play! 4, Cambridge Audio DacMagic Plus): Configure's
+Sound > Hardware settings > Controller offered one entry, "RISC OS for Linux
+sound (to the Linux host)", with a fixed list of rates whatever the device;
+he asked for the devices to be hot-pluggable, chosen from a list, named as
+*USBDevices names them; and the DacMagic Plus played nothing.
+
+- **rol-snd** (riscos-support):
+  - A second thread looks at Linux's sound cards each second and lists the
+    ones that play in `/riscos/sound/cards`: a location (8 hex digits,
+    `&41xxxxxx`, from the card's USB ids and name, so the same each time it's
+    plugged in; a second one of the same kind gets its own), the rates it
+    plays (Hz), a tab and its name (a USB device's own: "Cambridge Audio USB
+    Audio 2.0"). Cards and their rates are logged as they come and go.
+  - The FIFO header can now be "RSNC" (16 bytes: also the location RISC OS
+    chose; 0 for the automatic choice). "RSND" still works (an older
+    LinuxAudio: the automatic choice, as before).
+  - **24 and 32-bit cards:** the formats tried are 16-bit, then 32-bit,
+    24-bit in 3 bytes, 24-bit in 4, then IEC958; the samples are widened
+    (`widen`, unit-tested). The DacMagic Plus takes 24-bit only, so it had
+    nothing it could open. The rates probe tries every format.
+  - A card RISC OS chose that isn't there: "isn't there", once, and the
+    sound is dropped at its pace; open failures for a card just taken out
+    are logged once.
+- **init:** the list goes into LOGS as `sound-controllers.txt`.
+- **LinuxAudio 0.12** (riscos-harddisc): besides "Automatic: the best Linux
+  sound device" (the controller there was, renamed; its ID unchanged), a HAL
+  audio controller for each line of `/riscos/sound/cards`, with the card's
+  name as its description and its own rates. Looked at each second (also
+  with sound off, from the ticker's callback): a card plugged in is added
+  (OS_Hardware 2), one taken out removed (3), as SoundDMA expects of
+  hardware that comes and goes: Configure lists them all, Sound_SelectDefault
+  Controller and *Audio <ID> choose one (IDs `SoundDMA#HAL_7F00_41xxxxxx`),
+  taking the chosen one out turns sound off, and plugging it back in starts
+  it again (SoundDMA starts the next device it's told about when it has
+  none). The header names the active controller. Without the list (an older
+  rol-snd): Automatic only, "RSND". *LinuxAudio lists the controllers.
+- **Tested under QEMU** (the 1.0.0098 image, NativeSupport 0.53; two QEMU
+  usb-audio devices, the second plugged and unplugged with QMP, each
+  recording its USB traffic): SndTest (from the desktop boot) listed
+  Automatic (8 rates) and "QEMU USB Audio" (48000); chose it (rol-snd
+  "RISC OS chose sound card &41A91C5A", played at 48 kHz, the tone heard in
+  its log); the second appeared as its own controller (&41E09613); chose
+  it: it played (its USB traffic grew within 2 s); taken out: its controller
+  went and SoundDMA turned sound off; plugged back in: the same ID, and it
+  played again within 4 s without being chosen; Automatic chosen: back to
+  rol-snd's own choice. Found by the test and fixed: the last rate before
+  the name was dropped (a one-rate card wasn't offered).
+- Not tried: a 24-bit-only card (QEMU's takes 16-bit only).
+
 ### MSR CPSR without a signal (14 Dec 2026; riscos-support 1.0.0102-1, NativeSupport 0.53)
 
 RoWin: while a Quake 3 level loaded, *NativeSupport counted 1.3 million PSR
