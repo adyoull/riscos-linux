@@ -506,8 +506,10 @@ __value_in_regs struct result do_AMBControlSWI(int reason, int r1, int handle, i
       r3 = AMBControl_ws[handle];
       break;
     default:
-      ix_MESSAGE(2, "Bad AMBControl_SWI\n");
-      ix_exit(2);
+      /* (5.31-40) reasons 5 and above are answered in s.Linux; a known
+         reason with flags not handled here is left alone, not the end
+         of RISC OS */
+      ix_MESSAGE(2, "AMBControl: reason code flags not handled\n");
       break;
   }
   struct result r = {reason, r1, handle, r3};

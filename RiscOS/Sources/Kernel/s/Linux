@@ -379,12 +379,35 @@ PageShifts
         GBLL    DebugAborts
 DebugAborts SETL {FALSE}
 
+; OS_AMBControl. Reasons 0-4 (and the port's &103) are done in C
+; (do_AMBControlSWI). As in the native kernel (s.AMBControl.main):
+; reason 5, lazy task swapping, answers r1 = 0, never lazy, and ignores
+; a request to change it, as native RISC OS does where it can't be lazy;
+; any other reason gives "Bad AMBControl reason code" (V set: the X form
+; returns it), which before ended RISC OS on Linux ("Bad AMBControl_SWI",
+; then exit: Multicore, MWCTest29 reading the lazy state)
 AMBControlSWI
+        AND     r11, r0, #&FF
+        CMP     r11, #5
+        BEQ     %FT10
+        BHI     %FT20
         Push    "r4, ip, lr"
         BL      do_AMBControlSWI
         Pull    "r4, ip, lr"
         BIC     lr, lr, #V_bit
         B       SLVK
+10
+        MOV     r1, #0
+        BIC     lr, lr, #V_bit
+        B       SLVK
+20
+        ADR     r0, ErrorBlock_AMBBadReason
+        B       SLVK_SetV
+
+ErrorBlock_AMBBadReason
+        DCD     ErrorNumber_AMBBadReason
+        DCB     "Bad AMBControl reason code", 0
+        ALIGN
 
 LinuxReadTime
         Push    "r1, r3, r7, lr"

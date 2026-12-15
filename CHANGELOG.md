@@ -6,6 +6,28 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-40 (built 15 Dec 2026)
+
+- **OS_AMBControl no longer ends RISC OS** (Kernel `s.Linux`
+  AMBControlSWI, `c.LinuxC` do_AMBControlSWI). Multicore: under ROL,
+  `SYS "XOS_AMBControl",5,-1` (is lazy task swapping on?) printed "Bad
+  AMBControl_SWI" and then "RISC OS has ended: powering off", the X form
+  too; MWC's `capture` calls reason 5 around each thread start
+  (`5,0` and `5,1`), and MWCTest29 asked for the lazy state. Now, as the
+  native kernel: reason 5 answers r1 = 0 (never lazy here) and ignores a
+  request to change it; reasons above 5 give "Bad AMBControl reason code"
+  (V set, so the X form returns it); reasons 0-4 are done in C as before,
+  and a flag combination the C code doesn't handle is only logged, not the
+  end of RISC OS.
+- **Tested** (QEMU, the 1.0.0098 generic image with NativeSupport 0.52 and
+  this ROM): XOS_AMBControl 5 with r1 = -1, 0 and 1 returns r0 = 5,
+  r1 = 0, V clear; OS_AMBControl 5,-1 the same; 1,000 pairs of 5,0 and 5,1
+  run; reasons 6, 7 and 9 return "Bad AMBControl reason code" (X form: V
+  set; non-X: BASIC reports it and carries on), and RISC OS keeps running.
+  The ROM has the same 102 modules at the same versions as 5.31-39; only
+  the kernel differs. Built with RISC OS Open's DDE 32d in a ROL build
+  machine under QEMU.
+
 ## 5.31-39 (built 13 Dec 2026)
 
 - **Socket_Readv and Socket_Writev** (`mixed/Linux/Internet` c/main; and
