@@ -6,6 +6,21 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-43 (built 17 Dec 2026)
+
+- **!Edit back** (Kees, on a CM5): in 5.31-41 and 5.31-42 !Edit was
+  dormant and `*RMReInit !Edit` said "ROM application !Edit cannot be RAM
+  loaded". Edit is linked for its address in the ROM; those two ROMs were
+  built over earlier builds with an old copy of BuildROM that doesn't
+  relink it (nightly/BuildROM,feb has done so since 5.31-28), and the
+  kernel had grown, so Edit's address had moved. Built with the repo's
+  BuildROM; no source change from 5.31-42 (its LanManFS fixes are here).
+- **Checked** (QEMU, the 1.0.0098 generic image): *ROMModules is the same
+  as 5.31-39's (100 modules, versions and states); *RMReInit of !Edit,
+  !Draw, !Paint, !Alarm, !Chars and !Help gives no error (5.31-42: !Edit
+  "cannot be RAM loaded", dormant), and !Edit, !Draw, !Paint, !Chars and
+  !Help start in the desktop; !Edit opens a text file.
+
 ## 5.31-42 (built 17 Dec 2026)
 
 - **select reports only what Linux confirms** (`mixed/Linux/Internet`
