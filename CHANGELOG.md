@@ -6,6 +6,35 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-42 (built 17 Dec 2026)
+
+- **select reports only what Linux confirms** (`mixed/Linux/Internet`
+  c/main, confirm_ready in do_select). The readiness words are set by
+  Linux's signals, which reach RISC OS late: data that came in while a recv
+  was running has often been read by it before its signal is handled, and
+  the signal then marked the socket readable with nothing left. LanManFS 3
+  (SMB2) keeps its socket non-blocking, so the recv after select failed
+  with EWOULDBLOCK and it dropped the connection part way through reading a
+  file: George's "Connection to server failed" opening an ArtWorks file, a
+  JPEG cut short, "Bad file handle" copying from a share. Now, before
+  select reports a socket readable or writable, it asks Linux (poll); a
+  word is cleared before asking, so a signal during the check still counts.
+- **Tested** (QEMU; the 1.0.0098 generic image with riscos-support
+  1.0.0103-1; LanManFS 3.00 (21 Oct 2026, from RISC OS Open's nightly
+  HardDisc4) against Samba 4.19 with SMB2 only, on a tap network):
+  - a 2.7 MB file loaded whole (OS_File 255) again and again: 5.31-40
+    failed 3 of 15, 5.31-41 1 of 15 (and 2 of 7 earlier), each "Connection
+    to server failed" (a capture showed the client resetting the connection
+    4 ms into a 1 MB read reply, not a timeout); 5.31-42: 45 of 45 loaded;
+  - with 5.31-42: a 2.5 MB file copied from the share and back, a 300 KB
+    file to the share, and the 2.7 MB file loaded and saved to the share:
+    all byte-identical (with 5.31-40, copying to the share gave "Bad file
+    handle", then "Connection to server failed", and saving to it failed,
+    as George saw);
+  - 5.31-41's send tests again: non-blocking sends to a server that never
+    reads, 4 short sends, 0 times select said writable and the next send
+    failed; blocking sends of 40 x 64 KB all whole and all received.
+
 ## 5.31-41 (built 17 Dec 2026)
 
 - **Sends that fill Linux's buffer** (`mixed/Linux/Internet` c/main,

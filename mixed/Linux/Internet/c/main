@@ -546,6 +546,38 @@ static int do_accept(int fd, void *addr, ix_socklen_t *addrlen, void *pw) {
 
 static pollword_t select_pollwords[256];
 
+// Readiness that select is about to report, checked with Linux. The words
+// are set by Linux's signals, which reach RISC OS late: data that came in
+// while a recv was running has often been read by it before the signal for
+// it is handled, and the signal then marks the socket readable with nothing
+// left. RISC OS's own Internet module gives select the socket's real state,
+// so programs take "readable" to mean a recv will not fail: LanManFS 3 (SMB2)
+// keeps its socket non-blocking, and a recv that fails with EWOULDBLOCK
+// after select ends the connection ("Connection to server failed" part way
+// through reading a file; George, 5.31-39). A word is cleared before Linux
+// is asked, so a signal that comes during the check still counts.
+static void confirm_ready(int nfds, int *restrict r) {
+  const int rd = __NR_recvmsg & 1, wr = __NR_sendmsg & 1;
+  for (int fd = 0; fd < nfds && fd < NSOCKETS; ++fd) {
+    if (sockets[fd].icmp) continue;   // (read from the ICMP ring, not Linux)
+    bool want_r = r[1] && FD_ISSET(fd, (fd_set *)r[1]) && sockets[fd].pollword[rd].s.data;
+    bool want_w = r[2] && FD_ISSET(fd, (fd_set *)r[2]) && sockets[fd].pollword[wr].s.data;
+    if (!want_r && !want_w) continue;
+    struct ix_pollfd pfd = {fd, (short)((want_r ? ix_POLLIN : 0) | (want_w ? ix_POLLOUT : 0)), 0};
+    if (want_r) sockets[fd].pollword[rd].s.data = 0;
+    if (want_w) sockets[fd].pollword[wr].s.data = 0;
+    if (ix_poll(&pfd, 1, 0) < 0) {    // (can't tell: leave them ready)
+      if (want_r) sockets[fd].pollword[rd].s.data = 1;
+      if (want_w) sockets[fd].pollword[wr].s.data = 1;
+      continue;
+    }
+    if (want_r && (pfd.revents & (ix_POLLIN | ix_POLLERR | ix_POLLHUP | ix_POLLNVAL)))
+      sockets[fd].pollword[rd].s.data = 1;
+    if (want_w && (pfd.revents & (ix_POLLOUT | ix_POLLERR | ix_POLLHUP | ix_POLLNVAL)))
+      sockets[fd].pollword[wr].s.data = 1;
+  }
+}
+
 static int do_select(int *restrict r) {
 
   // Allocate pollword from array;
@@ -580,7 +612,16 @@ static int do_select(int *restrict r) {
       }
     }
 
-    if (ready) break;
+    if (ready) {
+      // (only what Linux confirms: see confirm_ready)
+      confirm_ready(r[0], r);
+      ready = 0;
+      for(int fd = 0; fd < r[0]; ++fd)
+        for(int dir = 1; dir != 4; ++dir)
+          if (r[dir] && FD_ISSET(fd, (fd_set *)r[dir]))
+            ready |= sockets[fd].pollword[(dir - 1) ^ 1].s.data;
+      if (ready) break;
+    }
     // The timeout's ticker event (select_timeout) has set .s.timeout: return
     // 0. Without this the loop never ended: the pollword stays non-zero, so
     // pollword_sleep returns at once and the loop spun at full speed until
