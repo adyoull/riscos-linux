@@ -6,6 +6,40 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-41 (built 17 Dec 2026)
+
+- **Sends that fill Linux's buffer** (`mixed/Linux/Internet` c/main,
+  do_msg). George (LanManFS on 5.31-39, riscos-support 1.0.0103-1): uploads
+  to a share "Connection to server failed", downloads "Bad file handle",
+  a JPEG cut off, an ArtWorks file "Connection to server failed". Two
+  faults in how a send was handed to Linux (always without waiting):
+  - after any send that went through, the socket was marked writable, even
+    when that send had just filled Linux's buffer; select then said
+    "ready", and the next send failed with EWOULDBLOCK. LanManFS 3's SMB2
+    transport waits for select and takes a failed send as a lost
+    connection. Now a socket is marked writable after a send only if
+    Linux has room (poll), which also arms Linux's signal for when room
+    comes.
+  - a send on a blocking socket could go only in part, when Linux's buffer
+    filled; LanManFS's SMB1 transport takes a short Socket_Writev as a
+    lost connection. A blocking send now sends the whole message (waiting
+    for room as needed), as RISC OS's own Internet module does; a short
+    count comes back only after an error part way.
+- **Tested** (QEMU, the 1.0.0098 generic image with riscos-support
+  1.0.0103-1 and this ROM; a tap network to Samba 4.19 and to a server
+  that accepts and never reads):
+  - non-blocking sends until the server's side is full: with 5.31-40,
+    after each of 3 short sends select said writable and the next send
+    failed (3 of 3); with 5.31-41, 3 short sends and 0 such failures;
+  - blocking sends of 40 x 64 KB to a slow reader: all whole
+    (2,621,440 bytes, 0 short, 0 errors), all received;
+  - LanManFS 2.70 (SMB1): a 2.5 MB file copied from the share and back,
+    a 300 KB file to the share, and a whole-file load (OS_File 255) and
+    save (OS_File 10) of 2.5 MB: all identical to the originals.
+  - Not tested: LanManFS 3 with an SMB2 server (Windows 10 and 11), which
+    George's failures point to; LanManFS 3 needs libraries our sources
+    don't have to build.
+
 ## 5.31-40 (built 15 Dec 2026)
 
 - **OS_AMBControl no longer ends RISC OS** (Kernel `s.Linux`

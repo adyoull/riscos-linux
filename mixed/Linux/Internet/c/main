@@ -375,8 +375,43 @@ static inline void addr2riscos(void *a, unsigned len) {
   if (result >= 0) addr2riscos(addr, *len); \
 }
 
+// The part of a message not yet sent: the iovec entries of orig after its
+// first "sent" bytes, written to out (as many entries as orig has).
+static void rest_of_msg(const struct ix_msghdr *orig, size_t sent,
+                        struct ix_msghdr *rest, struct ix_iovec *out) {
+  const struct ix_iovec *in = orig->msg_iov;
+  size_t n = 0;
+  for (size_t i = 0; i < orig->msg_iovlen; ++i) {
+    size_t len = in[i].iov_len;
+    if (sent >= len) { sent -= len; continue; }
+    out[n].iov_base = (char *)in[i].iov_base + sent;
+    out[n].iov_len = len - sent;
+    sent = 0;
+    ++n;
+  }
+  *rest = *orig;
+  rest->msg_iov = out;
+  rest->msg_iovlen = n;
+}
+
 static ssize_t do_msg(int fd, struct ix_msghdr *m, int flags, int syscall) {
   pollword_t *pollword = &sockets[fd].pollword[syscall & 1];
+  // A send on a blocking socket sends the whole message, as RISC OS's own
+  // Internet module does (BSD: a blocking send returns only when all of it
+  // has gone). Linux is asked without waiting, so it can take part of a
+  // message when its buffer fills; LanManFS treats a short Socket_Writev as
+  // a lost connection (George: uploads "Connection to server failed").
+  bool whole = syscall == __NR_sendmsg && !sockets[fd].nonblocking && !(flags & ix_MSG_DONTWAIT);
+  struct ix_msghdr *orig = m, rest;
+  struct ix_iovec few[16], *more = NULL, *left = few;
+  size_t total = 0, sent = 0;
+  if (whole) {
+    for (size_t i = 0; i < m->msg_iovlen; ++i) total += m->msg_iov[i].iov_len;
+    if (m->msg_iovlen > 16) {
+      more = malloc(m->msg_iovlen * sizeof *more);
+      if (more) left = more; else whole = false;
+    }
+  }
   while(true) {
     pollword->s.data = 0;
     int result;
@@ -388,17 +423,42 @@ static ssize_t do_msg(int fd, struct ix_msghdr *m, int flags, int syscall) {
         ix_SYSCALL(R7, R0, R1, R2)
         MOV     result, R0
     }
+    if (whole && result > 0 && sent + result < total) {
+      sent += result;
+      rest_of_msg(orig, sent, &rest, left);
+      m = &rest;
+      continue;
+    }
     if (result != -ix_EAGAIN) {
-      char c;
-      // Still readable if more data is waiting, and also at end of file
-      // (the other end closed: recv gives 0) or on an error: select must
-      // report those too, or a program waiting for the close never sees
-      // it (ClawsMail's HTTP fetches waited out their 60 s timeout).
-      if (syscall == __NR_sendmsg || ix_recv(fd, &c, 1, ix_MSG_DONTWAIT | ix_MSG_PEEK) != -ix_EAGAIN)
-        pollword->s.data = 1;
+      if (syscall == __NR_sendmsg) {
+        // Writable only if Linux has room now. Before, every send marked
+        // the socket writable, so select said "ready" when the buffer was
+        // full and the next send failed with EWOULDBLOCK: LanManFS 3's
+        // SMB2 sends wait for select, then take any failure as a lost
+        // connection. Asking with poll also arms Linux's signal for when
+        // room comes, which sets the word again (sigio).
+        struct ix_pollfd pfd = {fd, ix_POLLOUT, 0};
+        ix_poll(&pfd, 1, 0);
+        if (pfd.revents & (ix_POLLOUT | ix_POLLERR | ix_POLLHUP))
+          pollword->s.data = 1;
+      } else {
+        char c;
+        // Still readable if more data is waiting, and also at end of file
+        // (the other end closed: recv gives 0) or on an error: select must
+        // report those too, or a program waiting for the close never sees
+        // it (ClawsMail's HTTP fetches waited out their 60 s timeout).
+        if (ix_recv(fd, &c, 1, ix_MSG_DONTWAIT | ix_MSG_PEEK) != -ix_EAGAIN)
+          pollword->s.data = 1;
+      }
+      free(more);
+      // part sent before an error: report what went, as a short send
+      if (sent) return result >= 0 ? (ssize_t)(sent + result) : (ssize_t)sent;
       return result;
     }
-    if (sockets[fd].nonblocking || (flags & ix_MSG_DONTWAIT)) return result;
+    if (sockets[fd].nonblocking || (flags & ix_MSG_DONTWAIT)) {
+      free(more);
+      return result;
+    }
     pollword_sleep(sockets[fd].sleeptw, pollword);
   }
 }
