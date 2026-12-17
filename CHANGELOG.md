@@ -6,6 +6,24 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-44 (built 17 Dec 2026)
+
+- **"Bad file handle" copying large files with LanManFS 3** (Chris, 5.31-42,
+  LanManFS 3.01, Samba 4.19.5, files over 8 MB). 5.31-42 checked readiness
+  with Linux only in select's wait; a select with a zero timeout (a poll)
+  skipped that and still answered from the signal-set word, which can be
+  stale. LanManFS 3 polls that way before taking frames the server sent
+  unasked, then gives them 1 s: on a stale "readable" it marked the server
+  dead and reconnected, and the file open across the reconnect gave "Bad
+  file handle". A zero-timeout select now checks with Linux too.
+- **Tested** (QEMU; 1.0.0098 generic image, riscos-support 1.0.0103-1;
+  LanManFS 3.00 against Samba 4.19 with SMB2 only): a 12 MB file copied
+  from the share and back 16 times: 5.31-43 failed the 1st of 16 rounds
+  with "Bad file handle" (capture: all data read, 1 s idle, the client
+  closed and reconnected); 5.31-44: all 32 copies byte-identical, one
+  connection throughout. *ROMModules as 5.31-39's; !Edit, !Draw, !Paint,
+  !Alarm, !Chars and !Help re-initialise and start.
+
 ## 5.31-43 (built 17 Dec 2026)
 
 - **!Edit back** (Kees, on a CM5): in 5.31-41 and 5.31-42 !Edit was

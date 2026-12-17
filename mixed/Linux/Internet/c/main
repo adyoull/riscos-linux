@@ -631,6 +631,13 @@ static int do_select(int *restrict r) {
   }
   if (timeout > 0) _swix(OS_RemoveTickerEvent, _INR(0, 1) , select_timeout, &select_pollwords[pwi].s.timeout);
   used[pwi] = false;
+  // A zero timeout (a poll: "is anything waiting?") skips the loop above,
+  // so its answer is checked with Linux here (5.31-42 checked only in the
+  // loop). LanManFS 3 asks this way before taking a frame the server sent
+  // unasked, then waits 1 s for it: a stale "readable" there marked the
+  // server dead and reconnected, and the file open across it gave "Bad
+  // file handle" (Chris, 5.31-42, copying files over 8 MB).
+  if (!timeout) confirm_ready(r[0], r);
 
   int nfds = 0;
   for(int fd = 0; fd < r[0]; ++fd) {
