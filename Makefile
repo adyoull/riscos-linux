@@ -56,6 +56,23 @@ nsscan-check: out/bin/nsscan
 	qemu-arm out/bin/nsscan -t tests/nsscan-cases.txt
 .PHONY: nsscan-check
 
+# The Linux-side helpers (images/fe/*.c), static, for the image's architecture:
+#   make fe                 arm64 (aarch64-linux-gnu-gcc, the Pi/generic image)
+#   make fe ARCH=x86_64     the host's gcc (x86-64 image)
+# Output: out/fe/$(ARCH)/NAME.
+ARCH ?= arm64
+FE_CC_arm64 = aarch64-linux-gnu-gcc
+FE_CC_x86_64 = gcc
+FE_CC ?= $(FE_CC_$(ARCH))
+FE_SRC = $(wildcard images/fe/*.c)
+FE_BIN = $(patsubst images/fe/%.c,out/fe/$(ARCH)/%,$(FE_SRC))
+fe: $(FE_BIN)
+out/fe/$(ARCH)/%: images/fe/%.c images/fe/linux2ro.h
+	@test -n "$(FE_CC)" || { echo "unknown ARCH=$(ARCH) (arm64 or x86_64)"; exit 1; }
+	mkdir -p $(@D)
+	$(FE_CC) -O2 -static -Wall -Wextra -o $@ $<
+.PHONY: fe
+
 out/bin/rol-kvm-aarch64: tools/rol-kvm.c
 	mkdir -p out/bin
 	aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o $@ $<
