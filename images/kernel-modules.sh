@@ -20,8 +20,15 @@
 # Left out on purpose: the old USB host-to-host cable drivers (cdc_subset,
 # net1080, plusb, zaurus). They claim devices cdc_ether should have.
 #
+# ARCH (default arm64; x86_64 for kernel/x86_64-7.2) and CROSS_COMPILE (default
+# aarch64-linux-gnu- for arm64, none for x86_64) say which kernel it is.
+#
 # Copyright (c) 2026 Andrew Youll. MIT licence (see LICENSE).
 set -euo pipefail
+ARCH=${ARCH:-arm64}
+if [ -z "${CROSS_COMPILE+x}" ]; then
+  case $ARCH in arm64) CROSS_COMPILE=aarch64-linux-gnu- ;; *) CROSS_COMPILE= ;; esac
+fi
 tree=$1; cfg=$(readlink -f "$2"); lv=$3; o=$(readlink -f "${4:-$1}")
 cd "$tree"
 mkdir -p "$o"
@@ -76,16 +83,16 @@ c -e I2C_CHARDEV -e I2C_DESIGNWARE_CORE -e I2C_DESIGNWARE_PLATFORM -e HID_MULTIT
 # ROL; only the Pi tree has it. Built in: /dev/video* and /dev/media*
 # are there at start-up, for init to give to the video group.
 c -e VIDEO_RPIVID
-mk ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig >/dev/null
+mk ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig >/dev/null
 # things that default to on once modules are possible, and aren't wanted
 c -d KPROBES -d RTLWIFI_DEBUG -d IWLWIFI_DEVICE_TRACING -d RTW88_DEBUG -d RTW89_DEBUGMSG -d ATH10K_DEBUG
-mk ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig >/dev/null
+mk ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig >/dev/null
 # anything built in before that came out as a module: back to built in
 B="$o/.config.before"; C="$o/.config"
 back=$(comm -12 <(grep '=y$' "$B" | sed 's/=y$//' | sort) <(grep '=m$' "$C" | sed 's/=m$//' | sort) || true)
 if [ -n "$back" ]; then
   for s in $back; do c -e ${s#CONFIG_}; done
-  mk ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig >/dev/null
+  mk ARCH=$ARCH CROSS_COMPILE=$CROSS_COMPILE olddefconfig >/dev/null
 fi
 echo "built in before, missing now:"; comm -23 <(grep '=y$' "$B" | sort) <(grep '=y$' "$C" | sort) | head -20
 echo "demoted: $(comm -12 <(grep '=y$' "$B" | sed 's/=y$//' | sort) <(grep '=m$' "$C" | sed 's/=m$//' | sort) | tr '\n' ' ')"
