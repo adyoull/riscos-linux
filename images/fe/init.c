@@ -36,8 +36,50 @@ static void splash (const char *what);
 static char fat_dev[96];
 static pid_t fat_logs_pid;	/* the child copying the logs to the FAT partition */
 
-/* "Raspberry Pi 5 Model B Rev 1.0" etc., or "" (a VM) */
+/* "Raspberry Pi 5 Model B Rev 1.0" etc., the PC's DMI vendor and product
+   name, or "" (a VM without either) */
 static char model[128];
+
+/* The serial console for messages: ttyAMA0 (a Pi's UART) unless the kernel
+   command line says rol.console=ttyS0 (or another device), or has no
+   ttyAMA0 and its last console=ttyXXX[,speed] names one (a PC). Build with
+   -DROL_CONSOLE='"/dev/ttyS0"' to change the default. */
+#ifndef ROL_CONSOLE
+#define ROL_CONSOLE "/dev/ttyAMA0"
+#endif
+static char console_dev[64] = ROL_CONSOLE;
+
+static void
+console_init (void)
+{
+  char cb[2048];
+  int fd = open ("/proc/cmdline", O_RDONLY | O_CLOEXEC);
+  ssize_t n = fd >= 0 ? read (fd, cb, sizeof cb - 1) : -1;
+  if (fd >= 0)
+    close (fd);
+  if (n <= 0)
+    return;
+  cb[n] = 0;
+  int forced = 0;
+  for (char *w = strtok (cb, " \t\r\n"); w; w = strtok (NULL, " \t\r\n"))
+    {
+      const char *name = NULL;
+      if (!strncmp (w, "rol.console=", 12))
+	{
+	  name = w + 12;
+	  forced = 1;
+	}
+      else if (!forced && !strncmp (w, "console=tty", 11)
+	       && access (ROL_CONSOLE, F_OK) != 0)
+	name = w + 8;
+      if (name)
+	{
+	  size_t l = strcspn (name, ",");
+	  if (l && l < 40)
+	    snprintf (console_dev, sizeof console_dev, "/dev/%.*s", (int) l, name);
+	}
+    }
+}
 
 static void
 read_model (void)
@@ -48,7 +90,25 @@ read_model (void)
       ssize_t n = read (fd, model, sizeof model - 1);
       model[n > 0 ? n : 0] = 0;
       close (fd);
+      return;
     }
+  /* no device tree: a PC (or a VM with DMI): "vendor product" */
+  char v[64] = "", pn[64] = "";
+  static const char *const f[] = { "/sys/class/dmi/id/sys_vendor",
+				   "/sys/class/dmi/id/product_name" };
+  char *o[] = { v, pn };
+  for (int i = 0; i < 2; i++)
+    {
+      fd = open (f[i], O_RDONLY | O_CLOEXEC);
+      if (fd < 0)
+	continue;
+      ssize_t n = read (fd, o[i], 63);
+      close (fd);
+      o[i][n > 0 ? n : 0] = 0;
+      o[i][strcspn (o[i], "\r\n")] = 0;
+    }
+  if (v[0] || pn[0])
+    snprintf (model, sizeof model, "%s%s%s", v, v[0] && pn[0] ? " " : "", pn);
 }
 
 /* ROL$VideoCore in RISC OS: 1 on a Pi whose VideoCore decodes H.264 for
@@ -225,7 +285,7 @@ say (const char *fmt, const char *a)
 {
   char buf[512];
   int n = snprintf (buf, sizeof buf, fmt, a);
-  const char *outs[] = { "/dev/ttyAMA0", "/dev/tty1" };
+  const char *outs[] = { console_dev, "/dev/tty1" };
   for (int i = 0; i < (splash_on ? 1 : 2); i++)
     {
       int fd = open (outs[i], O_WRONLY | O_NOCTTY | O_CLOEXEC);
@@ -891,7 +951,7 @@ static void
 host_job (void)
 {
   {
-    int t = open ("/dev/ttyAMA0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    int t = open (console_dev, O_WRONLY | O_NOCTTY | O_CLOEXEC);
     if (t >= 0 && write (t, "host_job\n", 9) < 0) { }
     if (t >= 0) close (t);
   }
@@ -900,7 +960,7 @@ host_job (void)
     {
       if (errno != ENOENT)
 	{
-	  int t = open ("/dev/ttyAMA0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+	  int t = open (console_dev, O_WRONLY | O_NOCTTY | O_CLOEXEC);
 	  char m[128];
 	  snprintf (m, sizeof m, "host_job: mount: %s\n", strerror (errno));
 	  if (t >= 0 && write (t, m, strlen (m)) < 0) { }
@@ -1982,7 +2042,21 @@ set_ram_size (int native)
   if (!m)
     return;
   long long kb = strtoll (m + 13, NULL, 10);
-  long long mb = kb / 1024 - (native ? 160 : 400);
+  /* the size in MB can be set: /riscos/ramsize (the number alone) */
+  long long set = 0;
+  {
+    char rb[16];
+    int rfd = open ("/riscos/ramsize", O_RDONLY | O_CLOEXEC);
+    ssize_t rn = rfd >= 0 ? read (rfd, rb, sizeof rb - 1) : -1;
+    if (rfd >= 0)
+      close (rfd);
+    if (rn > 0)
+      {
+	rb[rn] = 0;
+	set = strtoll (rb, NULL, 10);
+      }
+  }
+  long long mb = set > 0 ? set : kb / 1024 - (native ? 160 : 400);
   if (mb > 4095)
     mb = 4095;
   if (mb < 64)
@@ -2113,6 +2187,7 @@ main (void)
   if (getpid () != 1)
     return 1;
   mount ("proc", "/proc", "proc", 0, NULL);
+  console_init ();
   mount ("sysfs", "/sys", "sysfs", 0, NULL);
   mount ("devtmpfs", "/dev", "devtmpfs", 0, NULL);	/* already, usually */
   /* pseudo-terminals: apt (Updates) runs dpkg on one, and without them
@@ -2322,7 +2397,7 @@ main (void)
   close (pfd[1]);
   /* RISC OS's (and rol-fb's) messages: to /riscos/log.txt and the serial port */
   int log = open ("/riscos/log.txt", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-  int ser = open ("/dev/ttyAMA0", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+  int ser = open (console_dev, O_WRONLY | O_NOCTTY | O_CLOEXEC);
   int status = 0;
   for (;;)
     {
