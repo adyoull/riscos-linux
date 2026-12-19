@@ -495,7 +495,7 @@ CONFIG_HOTPLUG_CPU=y
 CONFIG_LEGACY_VSYSCALL_XONLY=y
 # CONFIG_LEGACY_VSYSCALL_NONE is not set
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="root=PARTUUID=5249534f-02 rootfstype=ext4 rw rootwait console=tty0 console=ttyS0,115200"
+CONFIG_CMDLINE="root=PARTUUID=5249534f-02 rootfstype=ext4 rw rootwait console=tty0 console=ttyS0,115200 loglevel=3 vt.global_cursor_default=0 fbcon=nodefer"
 CONFIG_CMDLINE_OVERRIDE=y
 CONFIG_MODIFY_LDT_SYSCALL=y
 # CONFIG_STRICT_SIGALTSTACK_SIZE is not set

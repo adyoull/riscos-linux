@@ -10,7 +10,7 @@
 CONFIG_LOCALVERSION="-rolx64"
 # CONFIG_LOCALVERSION_AUTO is not set
 CONFIG_CMDLINE_BOOL=y
-CONFIG_CMDLINE="root=PARTUUID=5249534f-02 rootfstype=ext4 rw rootwait console=tty0 console=ttyS0,115200"
+CONFIG_CMDLINE="root=PARTUUID=5249534f-02 rootfstype=ext4 rw rootwait console=tty0 console=ttyS0,115200 loglevel=3 vt.global_cursor_default=0 fbcon=nodefer"
 CONFIG_CMDLINE_OVERRIDE=y
 CONFIG_EFI=y
 CONFIG_EFI_STUB=y

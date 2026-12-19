@@ -844,6 +844,39 @@ sound_up (void)
       execl ("/opt/riscos/rol-snd", "rol-snd", (char *) NULL);
       _exit (127);
     }
+  /* RISC OS reads the list of cards that play (/riscos/sound/cards) and
+     the rates of the one in use (/riscos/sound/rates) as it starts, and
+     rol-snd writes them a moment after it does (the first scan, even when
+     there is no card). Starting RISC OS before that left it with those of
+     an earlier start, or none, until the next start: wait (3 seconds at
+     most) for them to be written afresh (the rates only if there's a card). */
+  if (p > 0)
+    {
+      static const char *const f[2] = { "/riscos/sound/cards", "/riscos/sound/rates" };
+      struct stat before[2], now;
+      int had[2], fresh[2] = { 0, 0 }, extra = 0;
+      for (int k = 0; k < 2; k++)
+	had[k] = stat (f[k], &before[k]) == 0;
+      for (int i = 0; i < 30; i++)
+	{
+	  usleep (100000);
+	  for (int k = 0; k < 2; k++)
+	    if (!fresh[k] && stat (f[k], &now) == 0
+		&& (!had[k] || now.st_ino != before[k].st_ino
+		    || now.st_mtim.tv_sec != before[k].st_mtim.tv_sec
+		    || now.st_mtim.tv_nsec != before[k].st_mtim.tv_nsec))
+	      fresh[k] = 1;
+	  /* no card (an empty list): rol-snd writes no rates */
+	  if (fresh[0] && stat (f[0], &now) == 0 && now.st_size == 0)
+	    break;
+	  if (fresh[0] && fresh[1])
+	    break;
+	  /* (rol-snd leaves rates that haven't changed alone: a second
+	     after the list, those that were there are the ones) */
+	  if (fresh[0] && had[1] && ++extra >= 10)
+	    break;
+	}
+    }
 }
 
 /* Test bed job mode (development): a second disk (/dev/vdb, ext4) with
