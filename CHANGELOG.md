@@ -6,6 +6,30 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-45 (built 20 Dec 2026)
+
+- **The processor stacks are where native RISC OS 5 has them.** The IRQ,
+  SVC, abort and undefined-instruction stacks were in ROL's low kernel
+  workspace (the SVC stack at about &20300000); they are now at &FA100000,
+  &FA200000, &FA300000 and &FA400000, as on the other RISC OS 5 machines
+  (their old places stay reserved, so nothing else in the workspace moves).
+  Software can tell: Aemulor's start-up code checks that its SVC stack is
+  above &80000000, and on ROL said "This copy of Aemulor is not suitable
+  for this processor/machine". (That check now passes; Aemulor doesn't run
+  on ROL yet: its start-up goes wrong further on, still being looked at.)
+- **OS_Memory 24 and OS_ValidateAddress for the stacks.** Ranges are
+  checked in address order, and dynamic areas can be above 2GB on ROL, so
+  the stacks are checked before the dynamic areas for an address at or
+  above them. Without that, a buffer on the SVC stack failed
+  OS_ValidateAddress, FileSwitch refused it, and the Wimp looped reading
+  the font directories as the desktop started.
+- **Tested** (QEMU; 1.0.0098 generic image, riscos-support 1.0.0103-1):
+  boots to the desktop; OS_Memory 24 gives the SVC stack privileged
+  read/write and the gap between the stacks no access; OS_ValidateAddress
+  accepts the SVC stack; George's three EasiDoc files read through LanManFS 3.00 byte-identical,
+  300 random reads each, none wrong. *ROMModules as 5.31-44's; !Edit,
+  !Draw, !Paint, !Alarm, !Chars and !Help re-initialise and start.
+
 ## 5.31-44 (built 17 Dec 2026)
 
 - **"Bad file handle" copying large files with LanManFS 3** (Chris, 5.31-42,

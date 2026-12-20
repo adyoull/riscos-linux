@@ -315,10 +315,30 @@ CAMTop              ASpace &00000000 ; top of CAM, will be allocated down from h
  ]
 HALWorkspaceSize    * &00100000
 HALWorkspace        ASpace HALWorkspaceSize
+ [ Linux
+; The processor stacks sit where they do on the other RISC OS 5 machines
+; (above 2GB, the IRQ stack at &FA100000), not here among the low
+; workspace: software checks where its SVC stack is (Aemulor does: with
+; the stack below &80000000 it says "This copy of Aemulor is not suitable
+; for this processor/machine"). Linux maps them like any other memory.
+; Their old places stay reserved, so that the rest of this workspace (and
+; ZeroPage, and the exported sound and cursor addresses) doesn't move.
+OldIRQStack         ASpace IRQStackSize, &100000
+OldSVCStack         ASpace SVCStackSize, &100000
+OldABTStack         ASpace ABTStackSize, &100000
+OldUNDStack         ASpace UNDStackSize, &100000
+IRQStackAddress     * &FA100000
+SVCStackAddress     * &FA200000
+ABTStackAddress     * &FA300000
+UNDStackAddress     * &FA400000
+        ASSERT  IRQStackSize <= &100000 :LAND: SVCStackSize <= &100000
+        ASSERT  ABTStackSize <= &100000 :LAND: UNDStackSize <= &100000
+ |
 IRQStackAddress     ASpace IRQStackSize, &100000
 SVCStackAddress     ASpace SVCStackSize, &100000
 ABTStackAddress     ASpace ABTStackSize, &100000
 UNDStackAddress     ASpace UNDStackSize, &100000
+ ]
  [ Linux
 ProcVecs            ASpace &00004000, &10000
  |

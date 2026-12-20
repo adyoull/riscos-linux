@@ -2537,6 +2537,7 @@ CheckMemoryAccess ROUT
         LDR     r4, [r10, #HAL_WsSize]
         LDR     r5, =CMA_HALWorkspace
         BL      CMA_AddRange
+  [ :LNOT: Linux
         ASSERT  IRQStackAddress > HALWorkspace
         LDR     r3, =IRQStackAddress
         LDR     r4, =IRQStackSize
@@ -2557,6 +2558,7 @@ CheckMemoryAccess ROUT
         LDR     r4, =UNDStackSize
         LDR     r5, =CMA_UNDStack
         BL      CMA_AddRange
+  ]
   [ :LNOT: Linux
         ASSERT  DCacheCleanAddress > UNDStackAddress
         LDR     r4, =DCacheCleanAddress+DCacheCleanSize
@@ -2578,7 +2580,9 @@ CheckMemoryAccess ROUT
         ASSERT  KbuffsBaseAddress > DCacheCleanAddress
   ]
 60
+  [ :LNOT: Linux
         ASSERT  KbuffsBaseAddress > UNDStackAddress
+  ]
         LDR     r3, =KbuffsBaseAddress
         LDR     r4, =(KbuffsSize + &FFF) :AND: &FFFFF000
         LDR     r5, =CMA_Kbuffs
@@ -2682,7 +2686,34 @@ CheckMemoryAccess ROUT
         LDR     r5, =CMA_ROM
         BL      CMA_AddRange
 
-        ; Finally Dynamic areas
+        ; The processor stacks, above 2GB as on other machines (hdr.KernelWS).
+        ; Ranges must be added in increasing order, and dynamic areas may lie
+        ; on either side of the stacks (Linux places some above 2GB), so the
+        ; stacks are added only for a range that starts at or above them,
+        ; before the dynamic areas (the DA scan then carries on above them).
+        LDR     r3, =IRQStackAddress
+        CMP     r1, r3
+        BLO     %FT85
+        LDR     r4, =IRQStackSize
+        LDR     r5, =CMA_IRQStack
+        BL      CMA_AddRange
+        ASSERT  SVCStackAddress > IRQStackAddress
+        LDR     r3, =SVCStackAddress
+        LDR     r4, =SVCStackSize
+        LDR     r5, =CMA_SVCStack
+        BL      CMA_AddRange
+        ASSERT  ABTStackAddress > SVCStackAddress
+        LDR     r3, =ABTStackAddress
+        LDR     r4, =ABTStackSize
+        LDR     r5, =CMA_ABTStack
+        BL      CMA_AddRange
+        ASSERT  UNDStackAddress > ABTStackAddress
+        LDR     r3, =UNDStackAddress
+        LDR     r4, =UNDStackSize
+        LDR     r5, =CMA_UNDStack
+        BL      CMA_AddRange
+85
+        ; Finally dynamic areas
         CheckMemoryAccess_DynamicAreas
   ]
 90
