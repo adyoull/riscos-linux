@@ -14,7 +14,7 @@ ON ERROR PRINT "ramdisc error: ";REPORT$;" at line ";ERL : END
 bad%=0
 max%=256*1024
 DIM buf% max%+8, n$(79), sz%(79), id%(79)
-f$="IXFS:$.riscos.HardDisc4.PtrTest"
+f$="IXFS:$.tmp.PtrTest"
 PROCpast(f$,"IXFS")
 SYS "XOS_ReadDynamicArea",5 TO ,rs%
 IF rs%<4*1024*1024 THEN OSCLI "ChangeDynamicArea -ramfssize 8M"
@@ -58,7 +58,7 @@ IF bad%=0 THEN PRINT "ramdisc ok" ELSE PRINT "ramdisc wrong: ";bad%
 END
 DEF PROCpast(f$,w$)
 LOCAL h%,e%,p%,b%
-h%=OPENOUT(f$)
+h%=OPENOUT(f$):IF h%=0 THEN PRINT "ramdisc error: can't make ";f$:END
 PTR#h%=24
 e%=EXT#h%:p%=PTR#h%
 BPUT#h%,65

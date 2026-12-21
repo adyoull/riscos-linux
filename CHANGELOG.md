@@ -21,7 +21,11 @@ pinned Timothy Baldwin's prebuilt 5.29 ROM, and those tests check what
 5.31 fixed (IXFS's big files, free space and disc name, the RAM disc,
 *IXRun, the HAL counter, sockets, file types by extension). `rom/ROM` now
 pins RISC OS 5.31-47, the riscos-rom package's, attached to the GitHub
-release rom-5.31-47 (`RISCOS-5.31-47.IMG`).
+release rom-5.31-47 (`RISCOS-5.31-47.IMG`). With it 75 of the 76 pass; the
+last, ramdisc, wrote its first file to `IXFS:$.riscos.HardDisc4`, which is
+there on the images and the build machine but not on a CI runner. It now
+uses `IXFS:$.tmp`, as the other IXFS tests do, and says so if it can't
+make the file.
 
 ### A firewall and a VPN, from Configure (21 Dec 2026; riscos-support 1.0.0105-1, riscos-harddisc 1.0.0086-1, riscos-kernel-generic 7.2.0-11, riscos-kernel-wdk2023 7.2.0-8, riscos-kernel-pi 6.6.78-20)
 
