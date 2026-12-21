@@ -8,6 +8,35 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### 2, 4 and 16 colour screen modes, and the classic screen sizes (21 Dec 2026; riscos-support 1.0.0104-1, riscos-harddisc 1.0.0085-1, with RISC OS 5.31-46)
+
+John (acorndave, Pinebook Pro): 6502Em's BBC emulation ran and made sound
+but showed nothing. Looking into it: asked for any mode in 1, 2 or 4 bits a
+pixel, RISC OS on Linux said "Screen mode not available" (5.31-45), as
+SocketKVM offered only 8, 16 and 32 bits a pixel; and MODE 0 to 2 and the
+other old numbered modes came out as 640 x 480 in 256 colours, as there was
+no 640 x 256 mode either. Old games and emulators use these, and RISC OS
+offers them on other machines. (6502Em itself isn't tried: it needs BBC
+ROM images, which it doesn't come with, so this may or may not be all it
+needed.)
+
+- **rol-fb** (riscos-support): draws 1, 2 and 4 bit a pixel screens through
+  the palette (the leftmost pixel in a byte's low bits, as RISC OS has it),
+  and says so with front end version 4. The changed-area tracking works in
+  bytes and turns them into pixels for any depth.
+- **SocketKVM** (RISC OS 5.31-46): offers 2, 4 and 16 colour formats, and
+  accepts those modes only from a front end of version 4 or later (older
+  ones can't draw them).
+- **Screen sizes:** the UTM monitor definition (riscos-harddisc) has 320 x
+  256, 640 x 256, 640 x 500 and 640 x 512 too; rol-fb's own one for a real
+  monitor (a Pi) adds the same sizes and 640 x 480 to 1280 x 1024 where Linux
+  lists fewer, up to the monitor's own size. Each is scaled to fit the
+  screen, as other modes are.
+- **Tested** (QEMU, 5.31-46): MODE 0, 1 and 2 in 2, 4 and 16 colours with
+  the right colours, at 640 x 256 and 320 x 256; OS_ScreenMode for 640 x 512
+  in 1, 2, 4 and 8 bits a pixel; the desktop as before. rol-fb's monitor
+  definition for a real monitor was not tried on a Pi.
+
 ### Sound: every Linux sound card a RISC OS controller, by its own name and rates, as it comes and goes (15 Dec 2026; riscos-support 1.0.0103-1, riscos-harddisc 1.0.0083-1: rol-snd, LinuxAudio 0.12)
 
 Chris Gransden, Windows Dev Kit 2023 with USB sound devices (Behringer

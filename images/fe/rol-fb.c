@@ -72,8 +72,11 @@ enum { C_MODE_CHANGE = 0, C_SET_PALETTE = 1, C_POINTER = 2, C_SUSPEND = 3,
        C_LEDS = 9, C_POINTER_POS = 10 };
 /* The protocol version this front end reports: 2 = it sets the keyboard
    LEDs (C_LEDS), so SocketKVM sends them; 3 = it draws the pointer where
-   RISC OS says (C_POINTER_POS), so SocketKVM sends that */
-#define FE_VERSION 3
+   RISC OS says (C_POINTER_POS), so SocketKVM sends that; 4 = it draws
+   2, 4 and 16 colour modes (1, 2 and 4 bits a pixel), so SocketKVM offers
+   them, as RISC OS on other machines does (old games and emulators: the
+   BBC emulators' screen modes) */
+#define FE_VERSION 4
 /* SocketKVM's version (its C_VERSION): from 3 (RISC OS 5.31-19) a mouse's
    movement goes to RISC OS as relative moves (R_MOUSE_REL), which RISC OS
    scales by its mouse speed (Configure's Mouse, *Configure MouseStep), and
@@ -1937,6 +1940,16 @@ src_pixel (const unsigned char *base, int x, int y)
   uint32_t r, g, b;
   switch (log2bpp)
     {
+    case 0:
+    case 1:
+    case 2:
+      {
+	/* 2, 4 or 16 colours: the leftmost pixel in a byte's low bits */
+	int bpp = 1 << log2bpp, per = 8 >> log2bpp;
+	unsigned i = (row[x / per] >> ((x % per) * bpp)) & ((1u << bpp) - 1);
+	uint32_t c = palette[i];
+	return ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
+      }
     case 3:
       {
 	uint32_t c = palette[row[x]];
@@ -2124,7 +2137,7 @@ redraw (int force)
       const char *e = getenv ("ROL_FB_FULL");
       full_always = e && *e == '1';
     }
-  if (log2bpp < 3 || width <= 0 || height <= 0 || screen_fd < 0 || !fb)
+  if (log2bpp < 0 || log2bpp > 5 || width <= 0 || height <= 0 || screen_fd < 0 || !fb)
     return;
   const unsigned char *base = pixels;
   if (have_start && have_active && active_addr >= start_addr)
@@ -2141,8 +2154,11 @@ redraw (int force)
   int full = force || full_always || mode_changed || len != last_len || !last_src || !drawn;
   /* the source rectangle that changed, in RISC OS pixels (x1, y1 inclusive) */
   int sx0 = width, sy0 = height, sx1 = -1, sy1 = -1;
-  int shift = log2bpp - 3;			/* bytes per pixel = 1 << shift */
-  size_t rb = (size_t) width << shift;
+  /* bytes per pixel = 1 << shift; below 8 bits a pixel, pixels per byte =
+     1 << -shift */
+  int shift = log2bpp - 3;
+  size_t rb = shift >= 0 ? (size_t) width << shift
+			 : ((size_t) width + (1u << -shift) - 1) >> -shift;
   if (rb > (size_t) row_bytes)
     rb = row_bytes;
   if (full)
@@ -2159,7 +2175,16 @@ redraw (int force)
 	    continue;
 	  size_t f, l;
 	  diff_span (a, b, rb, &f, &l);
-	  int fx = (int) (f >> shift), lx = (int) (l >> shift);
+	  int fx, lx;
+	  if (shift >= 0)
+	    fx = (int) (f >> shift), lx = (int) (l >> shift);
+	  else
+	    {
+	      fx = (int) (f << -shift);
+	      lx = (int) (((l + 1) << -shift) - 1);
+	      if (lx >= width)
+		lx = width - 1;
+	    }
 	  if (fx < sx0) sx0 = fx;
 	  if (lx > sx1) sx1 = lx;
 	  if (y < sy0) sy0 = y;
@@ -2185,7 +2210,14 @@ redraw (int force)
 	}
       if (last_src)
 	{
-	  size_t a = (size_t) sx0 << shift, n = ((size_t) (sx1 - sx0 + 1)) << shift;
+	  size_t a, n;
+	  if (shift >= 0)
+	    a = (size_t) sx0 << shift, n = ((size_t) (sx1 - sx0 + 1)) << shift;
+	  else
+	    {
+	      a = (size_t) sx0 >> -shift;
+	      n = (((size_t) sx1 >> -shift) + 1) - a;
+	    }
 	  for (int y = sy0; y <= sy1; y++)
 	    memcpy ((unsigned char *) last_src + (size_t) y * row_bytes + a, base + (size_t) y * row_bytes + a, n);
 	}
@@ -3293,6 +3325,42 @@ write_mdf (void)
 	  (m->flags & DRM_MODE_FLAG_NHSYNC ? 1 : 0) | (m->flags & DRM_MODE_FLAG_NVSYNC ? 2 : 0));
 	written++;
       }
+  /* And the classic sizes older software asks for, where Linux lists only
+     the monitor's own modes: 640 x 256 (modes 0-2, 4, 8-15...), 320 x 256,
+     640 x 512 and 640 x 500 (the BBC emulators). Each is shown scaled to
+     fit the screen, as any other RISC OS mode is here. Not bigger than the
+     screen's own mode, at its frame rate, with made-up timings (only the
+     sizes matter). */
+  {
+    static const unsigned classic[][2] = {
+      { 320, 256 }, { 640, 256 }, { 640, 480 }, { 640, 500 }, { 640, 512 },
+      { 800, 600 }, { 1024, 768 }, { 1280, 1024 } };
+    unsigned pw = written ? done[0][0] : 0, ph = written ? done[0][1] : 0;
+    unsigned hz = written && done[0][2] ? done[0][2] : 60;
+    for (size_t k = 0; k < sizeof classic / sizeof classic[0]
+	 && written < 64 && n < sizeof buf - 512; k++)
+      {
+	unsigned w = classic[k][0], h = classic[k][1];
+	if (w > pw || h > ph)
+	  continue;
+	int dup = 0;
+	for (int j = 0; j < written && !dup; j++)
+	  dup = done[j][0] == w && done[j][1] == h;
+	if (dup)
+	  continue;
+	unsigned hs = 64, hb = 80, hf = 16, vs = 3, vb = 16, vf = 3;
+	unsigned clock = ((w + hs + hb + hf) * (h + vs + vb + vf) * hz + 999) / 1000;
+	done[written][0] = w;
+	done[written][1] = h;
+	done[written][2] = hz;
+	n += snprintf (buf + n, sizeof buf - n,
+	  "\n# %u x %u, %u Hz (scaled to fit the screen)\nstartmode\nmode_name:%u x %u\n"
+	  "x_res:%u\ny_res:%u\npixel_rate:%u\nh_timings:%u,%u,0,%u,0,%u\n"
+	  "v_timings:%u,%u,0,%u,0,%u\nsync_pol:0\nendmode\n",
+	  w, h, hz, w, h, w, h, clock, hs, hb, w, hf, vs, vb, h, vf);
+	written++;
+      }
+  }
   mdf_count = written;
   if (!written)
     {
