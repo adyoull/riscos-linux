@@ -127,7 +127,12 @@ The licence texts are in `licences/` and on each image's FAT partition.
     carry `<dir>/lib/modules/<release>` as `/usr/lib/modules/<release>`. The configs were made from the ones
     without modules by `images/kernel-modules.sh`, which holds the list of drivers built as modules. Their
     firmware comes from Debian's `firmware-*` packages, which the kernel packages depend on.
-- **The Linux side:** `aarch64-linux-gnu-gcc -O2 -static images/fe/NAME.c -o NAME`.
+- **The Linux side:** `aarch64-linux-gnu-gcc -O2 -static images/fe/NAME.c -o NAME`, or `make fe`
+  (`make fe ARCH=x86_64` for the x86-64 image: the host's gcc, with libcrypt).
+- **x86-64 (work in progress, Peter Naulls):** `kernel/x86_64-7.2` (mainline v7.2,
+  `mkconfig.sh` from `x86_64_defconfig` and `fragment`), `STATIC=1 qemu/build.sh`,
+  `images/mkimage-x86_64.sh` (it needs riscos-rolpkg with amd64 packages, not yet
+  published), `make run-x86_64`.
 - **RISC OS modules, QEMU, tests:** `make RCD_DIR=...` (needs
   [riscos-crossdev](https://github.com/adyoull/riscos-crossdev)); see `TESTBED.md`.
 - **RISC OS 5.31:** the `riscos-5.31-source` branch, built as the Linux port's

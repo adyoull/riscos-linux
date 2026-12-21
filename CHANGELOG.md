@@ -8,6 +8,50 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### x86-64 groundwork, from Peter Naulls (pull request #1; 21 Dec 2026)
+
+Peter's work towards an x86-64 (PC and VM) image, merged:
+
+- **Building for x86-64:** `make fe ARCH=x86_64` builds the Linux-side
+  programs with the host's gcc (`make fe` alone: arm64, as before);
+  `wifi/build.sh` and `images/kernel-modules.sh` take `ARCH`;
+  `STATIC=1 qemu/build.sh` makes a static `qemu-arm-riscos-static` (the
+  image has no glibc for it); a patch for glibc 2.41's `struct sched_attr`;
+  QEMU's plug-ins left out (none is used); the module Makefile's pattern
+  rules named exactly (Ubuntu 26.04's make took them for others).
+- **The kernel:** `kernel/x86_64-7.2` (`x86_64_defconfig` plus `fragment`,
+  then the modules, by `mkconfig.sh`), LOCALVERSION -rolx64, its command
+  line built in.
+- **The image:** `images/mkimage-x86_64.sh` (Debian 13 amd64 slim, made in a
+  user namespace, no root) and `make image-x86_64` / `make run-x86_64`. It
+  needs riscos-rolpkg with amd64 packages, which aren't published yet.
+- **init** (every machine): the serial console is the kernel command line's
+  (`rol.console=`, or its last `console=tty...` where there's no ttyAMA0),
+  not always the Pi's ttyAMA0; on a machine without a device tree the
+  model is the DMI vendor and product name; `/riscos/ramsize` (a number of
+  MB) sets RISC OS's memory instead of the size worked out from Linux's;
+  and RISC OS starts once rol-snd has written its lists of sound cards and
+  rates afresh (up to 3 seconds), so it no longer starts with the previous
+  start's lists, or none.
+- **rol-cmd** (x86-64 only, `-DROL_BUILTIN_CRYPT`): checks and sets the root
+  password with libcrypt where there's no perl.
+- **rol-snd:** Intel HD Audio's outputs switched on and at about three
+  quarters (they start off and silent, and there's no alsactl to restore
+  them).
+- **Added to it here:**
+  - The x86-64 kernel has nftables and TUN, as the other three now have, so
+    the firewall, the VPN and its kill switch work there too (fragment and
+    config; the config checked stable through olddefconfig on mainline v7.2).
+  - rol-cmd's own password setting takes /etc/shadow's lock (lckpwdf, as
+    passwd and chpasswd do) and keeps the file's owner, group and mode
+    (Debian's root:shadow 0640; it was made root-only). Checked with a
+    built copy against a throwaway /etc/shadow: set, then the right and a
+    wrong password; owner, group and mode kept.
+  - mkimage-x86_64.sh's default RISC OS is 5.31-47.
+  - README (Building) and this entry.
+- **Built:** `make fe` for arm64 and x86_64. Not run here on a Pi or a PC:
+  the start-up wait for rol-snd is the one change every machine gets.
+
 ### basicvfp/fetch.sh on a clean checkout (21 Dec 2026)
 
 GitHub's CI failed at "basicvfp/fetch.sh: line 23: out/pirom/modules.list:

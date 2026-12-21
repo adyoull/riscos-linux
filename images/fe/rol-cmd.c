@@ -85,6 +85,7 @@
 #include <sys/ioctl.h>
 #include <termios.h>
 #ifdef ROL_BUILTIN_CRYPT
+#include <shadow.h>	/* lckpwdf */
 #include <crypt.h>	/* libcrypt linked in: no perl or chpasswd needed (x86-64 root) */
 #endif
 
@@ -273,10 +274,18 @@ set_password_builtin (const char *pw, const char *salt)
   strcpy (hash, c);
   memset (cd, 0, sizeof *cd);
   free (cd);
+  /* as passwd and chpasswd do: shadow's lock held while it's rewritten,
+     and the new file with the old one's owner, group and mode (Debian's
+     is root:shadow 0640) */
+  if (lckpwdf ())
+    return -1;
   size_t n = 0;
+  struct stat st = { .st_uid = 0, .st_gid = 0, .st_mode = 0600 };
   FILE *f = fopen ("/etc/shadow", "re");
   if (f)
     {
+      if (fstat (fileno (f), &st))
+        st.st_mode = 0600;
       n = fread (buf, 1, sizeof buf - 1, f);
       fclose (f);
     }
@@ -284,11 +293,17 @@ set_password_builtin (const char *pw, const char *salt)
   char *r = !strncmp (buf, "root:", 5) ? buf : strstr (buf, "\nroot:");
   int out = open ("/etc/shadow.rol", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
   if (out < 0)
-    return -1;
+    {
+      ulckpwdf ();
+      return -1;
+    }
+  if (fchown (out, st.st_uid, st.st_gid) || fchmod (out, st.st_mode & 07777)) { }
   FILE *o = fdopen (out, "w");
   if (!o)
     {
       close (out);
+      unlink ("/etc/shadow.rol");
+      ulckpwdf ();
       return -1;
     }
   int ok;
@@ -310,8 +325,12 @@ set_password_builtin (const char *pw, const char *salt)
   memset (hash, 0, sizeof hash);
   memset (buf, 0, sizeof buf);
   if (ok && !rename ("/etc/shadow.rol", "/etc/shadow"))
-    return 0;
+    {
+      ulckpwdf ();
+      return 0;
+    }
   unlink ("/etc/shadow.rol");
+  ulckpwdf ();
   return -1;
 }
 #endif
