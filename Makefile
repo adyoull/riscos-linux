@@ -56,6 +56,47 @@ nsscan-check: out/bin/nsscan
 	qemu-arm out/bin/nsscan -t tests/nsscan-cases.txt
 .PHONY: nsscan-check
 
+# The Linux-side helpers (images/fe/*.c), static, for the image's architecture:
+#   make fe                 arm64 (aarch64-linux-gnu-gcc, the Pi/generic image)
+#   make fe ARCH=x86_64     the host's gcc (x86-64 image)
+# Output: out/fe/$(ARCH)/NAME.
+ARCH ?= arm64
+FE_CC_arm64 = aarch64-linux-gnu-gcc
+FE_CC_x86_64 = gcc
+FE_CC ?= $(FE_CC_$(ARCH))
+# x86-64: rol-cmd hashes passwords with libcrypt itself (no perl/chpasswd in that root)
+FE_CRYPT_x86_64 = -DROL_BUILTIN_CRYPT
+FE_LIBS_x86_64 = -lcrypt
+FE_SRC = $(wildcard images/fe/*.c)
+FE_BIN = $(patsubst images/fe/%.c,out/fe/$(ARCH)/%,$(FE_SRC))
+fe: $(FE_BIN)
+out/fe/$(ARCH)/%: images/fe/%.c images/fe/linux2ro.h
+	@test -n "$(FE_CC)" || { echo "unknown ARCH=$(ARCH) (arm64 or x86_64)"; exit 1; }
+	mkdir -p $(@D)
+	$(FE_CC) -O2 -static -Wall -Wextra $(FE_CRYPT_$(ARCH)) -o $@ $< $(FE_LIBS_$(ARCH))
+.PHONY: fe
+
+# The x86-64 image (kernel/x86_64-7.2, images/mkimage-x86_64.sh) and a VM to
+# boot it: make image-x86_64 (needs make fe ARCH=x86_64, STATIC=1 qemu/build.sh
+# and the kernel built); make run-x86_64 (qemu-system-x86_64, KVM, OVMF;
+# the serial console goes to out/x86_64/serial.log).
+X86_IMG ?= /tmp/riscos-x86_64-build/riscos-x86_64.img
+OVMF ?= /usr/share/OVMF/OVMF_CODE_4M.fd
+OVMF_VARS ?= /usr/share/OVMF/OVMF_VARS_4M.fd
+image-x86_64:
+	images/mkimage-x86_64.sh
+run-x86_64:
+	mkdir -p out/x86_64
+	test -f out/x86_64/vars.fd || cp $(OVMF_VARS) out/x86_64/vars.fd
+	qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 2048 \
+	  -drive if=pflash,format=raw,readonly=on,file=$(OVMF) \
+	  -drive if=pflash,format=raw,file=out/x86_64/vars.fd \
+	  -drive if=none,id=hd0,format=raw,file=$(X86_IMG) -device virtio-blk-pci,drive=hd0 \
+	  -device virtio-vga -audiodev pa,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0 -device qemu-xhci -device usb-kbd -device usb-tablet \
+	  -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
+	  -serial file:out/x86_64/serial.log -display gtk
+.PHONY: image-x86_64 run-x86_64
+
 out/bin/rol-kvm-aarch64: tools/rol-kvm.c
 	mkdir -p out/bin
 	aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -o $@ $<

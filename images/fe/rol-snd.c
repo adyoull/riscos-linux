@@ -337,6 +337,22 @@ static const struct { const char *card, *name, *value; } mixer_defaults[] = {
   { "sun50i", "DAC Playback Switch", "on" },
   { "sun50i", "Line Out Playback Switch", "on" },
   { "sun50i", "Line Out Playback Volume", "28" },
+  /* Intel HDA (PCs, and QEMU's intel-hda with hda-duplex): the codecs start
+     with the outputs switched off and at nothing, and there is no alsactl
+     here to restore a state. The switches that exist on a card are set (a
+     laptop has Speaker and Headphone, a desktop Front and Line Out), the
+     volumes to about three quarters. */
+  { "hda", "Master Playback Switch", "on" },
+  { "hda", "Speaker Playback Switch", "on" },
+  { "hda", "Headphone Playback Switch", "on" },
+  { "hda", "Front Playback Switch", "on" },
+  { "hda", "Line Out Playback Switch", "on" },
+  { "hda", "PCM Playback Switch", "on" },
+  { "hda", "Master Playback Volume", "60" },
+  { "hda", "Speaker Playback Volume", "60" },
+  { "hda", "Headphone Playback Volume", "60" },
+  { "hda", "Front Playback Volume", "60" },
+  { "hda", "PCM Playback Volume", "60" },
 #ifdef ROL_SND_MIXER_TEST	/* for a test under QEMU with its usb-audio */
   { "usb", "Audio Output Volume Control Playback Volume", "50" },
   { "es8316", "Audio Output Volume Control Playback Switch", "off" },

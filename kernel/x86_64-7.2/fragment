@@ -1,0 +1,141 @@
+# kernel/x86_64-7.2/fragment: what the RISC OS for Linux x86-64 image needs
+# on top of x86_64_defconfig (mainline v7.2). `make kernel-x86_64-config`
+# (or kernel/x86_64-7.2/mkconfig.sh) merges it and writes ./config.
+# Same approach as kernel/generic-7.2: what boots the machine and gives it a
+# screen, keyboard, mouse and disc is built in; drivers people add (Wi-Fi,
+# Ethernet, the big GPU drivers with their firmware) are modules that
+# rol-modd loads by modalias.
+
+# release, command line (forced: no boot loader), EFI stub, no 32-bit x86
+CONFIG_LOCALVERSION="-rolx64"
+# CONFIG_LOCALVERSION_AUTO is not set
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="root=PARTUUID=5249534f-02 rootfstype=ext4 rw rootwait console=tty0 console=ttyS0,115200 loglevel=3 vt.global_cursor_default=0 fbcon=nodefer"
+CONFIG_CMDLINE_OVERRIDE=y
+CONFIG_EFI=y
+CONFIG_EFI_STUB=y
+# CONFIG_EFI_MIXED is not set
+# CONFIG_IA32_EMULATION is not set
+# CONFIG_X86_X32_ABI is not set
+CONFIG_EFIVAR_FS=y
+CONFIG_PREEMPT=y
+CONFIG_HZ_250=y
+CONFIG_AUDIT=y
+CONFIG_IKCONFIG=y
+CONFIG_SECCOMP=y
+CONFIG_MAGIC_SYSRQ=y
+CONFIG_SUSPEND=y
+CONFIG_HIBERNATION=y
+CONFIG_RTC_SYSTOHC=y
+# modules: unsigned, uncompressed (kernel-modules.sh adds the list)
+CONFIG_MODULES=y
+CONFIG_MODULE_UNLOAD=y
+# CONFIG_MODVERSIONS is not set
+# CONFIG_MODULE_SIG is not set
+CONFIG_FW_LOADER_COMPRESS=y
+CONFIG_FW_LOADER_COMPRESS_XZ=y
+CONFIG_FW_LOADER_COMPRESS_ZSTD=y
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+
+# disks: virtio, AHCI (SATA), NVMe, USB storage, loop, md/dm
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_NET=y
+CONFIG_VIRTIO_CONSOLE=y
+CONFIG_VIRTIO_BALLOON=y
+CONFIG_VIRTIO_INPUT=y
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_SCSI_VIRTIO=y
+CONFIG_ATA=y
+CONFIG_SATA_AHCI=y
+CONFIG_ATA_PIIX=y
+CONFIG_BLK_DEV_NVME=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=8
+CONFIG_BLK_DEV_NBD=y
+CONFIG_BLK_DEV_MD=y
+CONFIG_BLK_DEV_DM=y
+CONFIG_USB_STORAGE=y
+CONFIG_USB_UAS=y
+
+# file systems
+CONFIG_EXT4_FS=y
+CONFIG_BTRFS_FS=y
+CONFIG_FAT_FS=y
+CONFIG_MSDOS_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_EXFAT_FS=y
+CONFIG_NTFS3_FS=y
+CONFIG_ISO9660_FS=y
+CONFIG_UDF_FS=y
+CONFIG_FUSE_FS=y
+CONFIG_OVERLAY_FS=y
+CONFIG_SQUASHFS=y
+CONFIG_NFS_FS=y
+CONFIG_NET_9P=y
+CONFIG_NET_9P_VIRTIO=y
+CONFIG_9P_FS=y
+CONFIG_NLS_DEFAULT="iso8859-1"
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+CONFIG_TMPFS=y
+
+# USB: xHCI, EHCI, OHCI/UHCI, keyboards, mice, audio
+CONFIG_USB=y
+CONFIG_USB_XHCI_HCD=y
+CONFIG_USB_XHCI_PCI=y
+CONFIG_USB_EHCI_HCD=y
+CONFIG_USB_EHCI_PCI=y
+CONFIG_USB_OHCI_HCD=y
+CONFIG_USB_OHCI_HCD_PCI=y
+CONFIG_USB_UHCI_HCD=y
+CONFIG_HID=y
+CONFIG_HID_GENERIC=y
+CONFIG_USB_HID=y
+CONFIG_HID_MULTITOUCH=y
+CONFIG_I2C_HID_ACPI=y
+CONFIG_INPUT_EVDEV=y
+CONFIG_INPUT_MOUSEDEV=y
+
+# serial console, console on the screen
+CONFIG_SERIAL_8250=y
+CONFIG_SERIAL_8250_CONSOLE=y
+CONFIG_SERIAL_8250_PCI=y
+CONFIG_VT_CONSOLE=y
+CONFIG_FRAMEBUFFER_CONSOLE=y
+
+# graphics: the firmware's screen (EFI GOP) via simpledrm, virtio-gpu, bochs/
+# QEMU std VGA are built in; i915 and amdgpu are modules (firmware from
+# the root file system)
+CONFIG_DRM=y
+CONFIG_DRM_FBDEV_EMULATION=y
+CONFIG_SYSFB_SIMPLEFB=y
+CONFIG_DRM_SIMPLEDRM=y
+CONFIG_DRM_VIRTIO_GPU=y
+CONFIG_DRM_BOCHS=y
+CONFIG_DRM_I915=m
+CONFIG_DRM_AMDGPU=m
+CONFIG_DRM_AMDGPU_SI=y
+CONFIG_DRM_AMDGPU_CIK=y
+CONFIG_DRM_AMD_DC=y
+# CONFIG_FB_EFI is not set
+# CONFIG_FB_VESA is not set
+
+# sound: Intel HDA and USB audio
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_HDA_INTEL=y
+CONFIG_SND_HDA_GENERIC=y
+CONFIG_SND_HDA_CODEC_HDMI=y
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_USB_AUDIO=y
+
+# network: virtio built in; e1000, e1000e, r8169 and Wi-Fi are modules
+# (kernel-modules.sh)
+CONFIG_INET=y
+CONFIG_IPV6=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y

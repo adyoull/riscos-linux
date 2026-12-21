@@ -348,7 +348,7 @@ $(WSO)/cmodule.c: $(WS)/rool/c/cmodule | $(WSO)
 	grep -q 'scroll_types\[\]\[16\]' $@
 $(WSO)/%.c: $(WS)/rool/c/% | $(WSO)
 	cp $< $@
-$(WSO)/%.o: $(WSO)/%.c $(WS_HDRS)
+$(WSO)/cmodule.o $(WSO)/task.o $(WSO)/utils.o: $(WSO)/%.o: $(WSO)/%.c $(WS_HDRS)
 	$(CC) $(WS_CFLAGS) -c -o $@ $<
 $(WSO)/port.o: $(WS)/port/port.c $(WS_HDRS) | $(WSO)
 	$(CC) $(CFLAGS) -I$(WS)/port -c -o $@ $<
@@ -391,7 +391,7 @@ $(SCO)/module.c: $(SC)/rool/c/module | $(SCO)
 	test $$(grep -c 'mixer_getmix(system->device, channel)' $@) = 2
 $(SCO)/%.c: $(SC)/rool/c/% | $(SCO)
 	cp $< $@
-$(SCO)/%.o: $(SCO)/%.c $(SC_HDRS)
+$(SCO)/module.o $(SCO)/mess.o $(SCO)/global.o: $(SCO)/%.o: $(SCO)/%.c $(SC_HDRS)
 	$(CC) $(SC_CFLAGS) -c -o $@ $<
 $(SCO)/port.o: $(SC)/port/port.c $(SC_HDRS) | $(SCO)
 	$(CC) $(CFLAGS) -I$(SC)/port -c -o $@ $<
