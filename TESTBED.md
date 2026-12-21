@@ -80,9 +80,12 @@ export RCD_DIR=~/riscos-crossdev PATH=$PWD/bin:$PATH
 rol-run path/to/your/program args
 ```
 
-`make rom` downloads the ROM image from Baldwin's
+`make rom` downloads the ROM image (RISC OS 5.31, built from the
+`riscos-5.31-source` branch and attached to this repository's GitHub
+release named in `rom/ROM`) and checks it against the sha256 there. Many
+tests check fixes made since Baldwin's
 [RISC_OS_Linux_Binary](https://github.com/TimothyEBaldwin/RISC_OS_Linux_Binary)
-and checks it against the sha256 in `rom/ROM`. `make harddisc` downloads
+(5.29) and fail with it. `make harddisc` downloads
 HardDisc4 from riscosopen.org (pinned in `harddisc/HD4`), and `make unixlib`
 clones riscos-unixlib and GCCSDK and downloads GCC 10.2.0's source from
 GitHub. None of those are kept in this repository.

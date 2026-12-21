@@ -1,5 +1,7 @@
 # The RISC OS for Linux ROM image the test bed runs: file, sha256, URL.
-# Timothy Baldwin's prebuilt binary of the Linux port (RISC OS 5.29,
-# 30 Apr 2021, built from RISC_OS_Linux_Source 385115bc on 2022-12-26).
+# RISC OS 5.31-47, as Updates installs it (riscos-rom 5.31-47), built from
+# this repository's riscos-5.31-source branch; attached to the GitHub
+# release rom-5.31-47. tests/run.sh checks what it fixed since 5.29
+# (Timothy Baldwin's prebuilt binary, which this pinned before).
 # rom/fetch.sh downloads it into out/rom/ and checks it.
-RISCOS.IMG af1fe2dbc91dcb77905c8098908ba91fe716ffb6716af6b5bcf0abd7421adc85 https://raw.githubusercontent.com/TimothyEBaldwin/RISC_OS_Linux_Binary/aba24d022f3bfa40873d5fa4a74602987bdf94da/Unix/RISCOS.IMG
+RISCOS.IMG 497fc9594faa0c99a6db6d9420de2cfefe5e2f289d0bfadbaca81f21f40586a9 https://github.com/adyoull/riscos-linux/releases/download/rom-5.31-47/RISCOS-5.31-47.IMG

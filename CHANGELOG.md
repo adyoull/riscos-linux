@@ -16,6 +16,13 @@ making out/pirom, which only mattered where the folder wasn't there yet (a
 fresh runner whose BASICVFP cache had expired). It now makes the folder
 first. Checked with an empty output folder.
 
+With that fixed, the run reached the tests and 13 failed: `rom/ROM` still
+pinned Timothy Baldwin's prebuilt 5.29 ROM, and those tests check what
+5.31 fixed (IXFS's big files, free space and disc name, the RAM disc,
+*IXRun, the HAL counter, sockets, file types by extension). `rom/ROM` now
+pins RISC OS 5.31-47, the riscos-rom package's, attached to the GitHub
+release rom-5.31-47 (`RISCOS-5.31-47.IMG`).
+
 ### A firewall and a VPN, from Configure (21 Dec 2026; riscos-support 1.0.0105-1, riscos-harddisc 1.0.0086-1, riscos-kernel-generic 7.2.0-11, riscos-kernel-wdk2023 7.2.0-8, riscos-kernel-pi 6.6.78-20)
 
 Chris asked for Configure plug-ins to manage Linux's firewall, coming in and
