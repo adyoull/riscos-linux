@@ -8,7 +8,7 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
-### x86-64 groundwork, from Peter Naulls (pull request #1; 21 Dec 2026)
+### x86-64 groundwork, from pull request #1; 21 Dec 2026)
 
 Peter's work towards an x86-64 (PC and VM) image, merged:
 
