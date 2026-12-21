@@ -6,6 +6,20 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-46 (built 20 Dec 2026)
+
+- **2, 4 and 16 colour screen modes.** SocketKVM offered only 8, 16 and 32
+  bits a pixel, so any mode in 1, 2 or 4 bits a pixel was "Screen mode not
+  available" and the old numbered modes came out in 256 colours. It now
+  offers 2, 4 and 16 colour formats and accepts those modes from a front end
+  that draws them (rol-fb 4, riscos-support 1.0.0104-1; older front ends get
+  the 8-bit modes as before). For old games and emulators (John, 6502Em on
+  a Pinebook Pro).
+- **Tested** (QEMU; riscos-support 1.0.0104-1's rol-fb): MODE 0, 1 and 2 in
+  2, 4 and 16 colours with the right colours; OS_ScreenMode for 640 x 512 in
+  1, 2, 4 and 8 bits a pixel. *ROMModules as 5.31-45's; !Edit, !Draw,
+  !Paint, !Alarm, !Chars and !Help re-initialise and start.
+
 ## 5.31-45 (built 20 Dec 2026)
 
 - **The processor stacks are where native RISC OS 5 has them.** The IRQ,
