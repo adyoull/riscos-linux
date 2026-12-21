@@ -869,11 +869,21 @@ _kernel_oserror *swi_handler(int swi_no, _kernel_swi_regs *r, void *pw) {
     case Socket_Connect - Socket_00:
       sockets[r->r[0]].pollword[__NR_sendmsg & 1].s.data = 0;
       SET_ADDRESS(r->r[1], ix_connect(r->r[0], &addr_linux, sizeof(addr_linux)))
-      if (result == -ix_EINPROGRESS) {
+      // Linux's socket is always non-blocking. A socket that is
+      // non-blocking for RISC OS (FIONBIO) gets EINPROGRESS straight away,
+      // as RISC OS gives it, and select says when it's connected (it waited
+      // for the connection and said it was made: NewsHound, which expects
+      // EINPROGRESS, said "connect() error - stack problem? (No error)").
+      // A blocking one waits, and gets the connection's error if it failed
+      // (it was always given success).
+      if (result == -ix_EINPROGRESS && !sockets[r->r[0]].nonblocking) {
         socket_sleep(r->r[0], __NR_sendmsg & 1);
-        ix_socklen_t optlen = sizeof(result);
-        ix_getsockopt(r->r[0], ix_SOL_SOCKET, ix_SO_ERROR, &result, &optlen);
-        result = 0;
+        int err = 0;
+        ix_socklen_t optlen = sizeof(err);
+        if (ix_getsockopt(r->r[0], ix_SOL_SOCKET, ix_SO_ERROR, &err, &optlen) == 0 && err > 0)
+          result = -err;
+        else
+          result = 0;
       }
       break;
     case Socket_Bind - Socket_00:
@@ -948,7 +958,10 @@ _kernel_oserror *swi_handler(int swi_no, _kernel_swi_regs *r, void *pw) {
             break;
           case SO_ERROR:
             // FIXME What is optlen is too small?
-            if (*(int*)r->r[3]) *(int*)r->r[3] = _swix(IXSupport_ConvertError, _IN(0), *(int*)r->r[3])->errnum - 0x20E00;
+            // Linux's error number (positive): IXSupport_ConvertError takes
+            // it negative, as calls return it (it was given it positive, so
+            // a refused connection read back as -134656, not ECONNREFUSED)
+            if (*(int*)r->r[3] > 0) *(int*)r->r[3] = _swix(IXSupport_ConvertError, _IN(0), -*(int*)r->r[3])->errnum - 0x20E00;
             break;
         }
       }
@@ -1099,7 +1112,11 @@ int sigio_handler(_kernel_swi_regs *regs, void *pw) {
     for (int i = 0; i < NSOCKETS; ++i)
       if (sockets[i].icmp) sockets[i].pollword[__NR_recvmsg & 1].s.data = 1;
 
-  if (band & (ix_POLLOUT))
+  // an error or a hang-up makes a socket "writable" too, as RISC OS's own
+  // stack reports it (a connection refused: select for writing says so,
+  // then SO_ERROR gives ECONNREFUSED; it never said, so a program that
+  // waits that way for a non-blocking connect waited out its time-out)
+  if (band & (ix_POLLOUT | ix_POLLERR | ix_POLLHUP))
     sockets[s].pollword[__NR_sendmsg & 1].s.data = 1;
 
   // (a close or an error is news for an async socket's owner too, as on

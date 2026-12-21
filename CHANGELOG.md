@@ -6,6 +6,32 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-47 (built 21 Dec 2026)
+
+- **Non-blocking connect returns EINPROGRESS** (John, NewsHound 1.52-1.55:
+  "connect() error - stack problem? (No error)"). Linux's sockets are always
+  non-blocking here, and connect waited for the connection even on a socket
+  RISC OS had made non-blocking (FIONBIO), then said it was made; NewsHound
+  expects EINPROGRESS there, as RISC OS gives it, and waits with select. A
+  non-blocking socket now gets EINPROGRESS straight away.
+- **A blocking connect that fails says so.** It always returned success,
+  even when the connection was refused; it now gives the error
+  (ECONNREFUSED and so on).
+- **select reports a failed connection as writable**, as RISC OS's own stack
+  does (an error or hang-up on a socket now marks it writable as well as
+  readable); before, a refused non-blocking connect was never reported and a
+  program waited out its time-out.
+- **getsockopt SO_ERROR** gives RISC OS's error number (61 for a refused
+  connection): it gave -134656, the conversion being handed Linux's number
+  with the wrong sign.
+- **Tested** (QEMU, Samba listening on port 139, nothing on port 9): a
+  non-blocking connect to each gives EINPROGRESS, select says writable, and
+  SO_ERROR is 0 and 61 (5.31-46: success at once, and for port 9 select
+  never said, SO_ERROR -134656); a blocking connect to port 9 gives
+  ECONNREFUSED (5.31-46: success). George's EasiDoc files read through
+  LanManFS 3.00 byte-identical, 300 random reads each, none wrong. NewsHound
+  itself not run (it needs a news server set up).
+
 ## 5.31-46 (built 20 Dec 2026)
 
 - **2, 4 and 16 colour screen modes.** SocketKVM offered only 8, 16 and 32
