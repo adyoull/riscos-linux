@@ -10,7 +10,7 @@ include them.
 
 ### x86-64 groundwork, from pull request #1; 21 Dec 2026)
 
-Peter's work towards an x86-64 (PC and VM) image, merged:
+radrestoration's work towards an x86-64 (PC and VM) image, merged:
 
 - **Building for x86-64:** `make fe ARCH=x86_64` builds the Linux-side
   programs with the host's gcc (`make fe` alone: arm64, as before);
