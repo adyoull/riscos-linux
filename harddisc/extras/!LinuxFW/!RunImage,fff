@@ -1,0 +1,544 @@
+REM >!RunImage
+REM LinuxFW: Configure's plug-in for the firewall of RISC OS on Linux.
+REM It writes the settings for rol-netd (the Linux side, which makes
+REM them nftables rules) to <LinuxNet$Path>firewall and shows what it
+REM did from <LinuxNet$Path>fwstatus.
+REM Copyright (c) 2026 Andrew Youll. MIT licence.
+ON ERROR ERROR EXT 0,REPORT$+" (line "+STR$ERL+")"
+DIM blk% 4096, ind% 16384
+DIM ic%(80), shown$(80), st$(30), sv$(30)
+DIM rdir%(6), ract%(6), rpro%(6)
+indp%=0 : task%=0 : win%=0 : quit%=FALSE : nst%=0 : lastt$="" : stale%=0
+title$="Linux firewall" : NR%=6
+DIM inname$(6), outname$(7)
+inname$()="sharefs","lanman","web","vnc","ssh","ftp"
+outname$()="web","mail","news","ftp","sharefs","lanman","time"
+path$=FNvar("LinuxNet$Path")
+IF path$="" THEN path$="IXFS:$.riscos.net."
+SYS "Wimp_Initialise",380,&4B534154,title$,0 TO ,task%
+PROCwindow
+PROCload
+PROCshade
+PROCstatus
+PROCopen
+ON ERROR PROCerror
+REPEAT
+  SYS "OS_ReadMonotonicTime" TO t%
+  SYS "Wimp_PollIdle",&3830,blk%,t%+200 TO reason%
+  CASE reason% OF
+    WHEN 0 : PROCstatus
+    WHEN 2 : SYS "Wimp_OpenWindow",,blk%
+    WHEN 3 : quit%=TRUE
+    WHEN 6 : PROCclick(blk%!8,blk%!12,blk%!16)
+    WHEN 8 : PROCkey(blk%!24)
+    WHEN 17,18 : IF blk%!16=0 THEN quit%=TRUE
+  ENDCASE
+UNTIL quit%
+SYS "Wimp_CloseDown",task%,&4B534154
+END
+
+DEF PROCerror
+LOCAL e%
+e%=blk%+3000
+!e%=0 : $(e%+4)=REPORT$+" (line "+STR$ERL+")"+CHR$0
+SYS "Wimp_ReportError",e%,%10011,title$ TO ,r%
+IF r%=2 THEN SYS "Wimp_CloseDown",task%,&4B534154 : END
+ENDPROC
+
+REM --- the window ------------------------------------------------------
+
+DEF FNstr(s$,len%)
+LOCAL p%
+p%=ind%+indp%
+IF len%<LEN(s$)+1 THEN len%=LEN(s$)+1
+$p%=s$
+indp%+=(len%+3) AND NOT 3
+=p%
+
+DEF FNicon(x0%,y0%,x1%,y1%,fl%,t$,v$,len%)
+LOCAL i%
+blk%!0=win% : blk%!4=x0% : blk%!8=y0% : blk%!12=x1% : blk%!16=y1%
+blk%!20=fl%
+IF len%<LEN(t$)+1 THEN len%=LEN(t$)+1
+blk%!24=FNstr(t$,len%)
+IF v$="" THEN blk%!28=-1 ELSE blk%!28=FNstr(v$,0)
+blk%!32=len%
+SYS "Wimp_CreateIcon",,blk% TO i%
+=i%
+
+REM a label, right-justified against X%
+DEF PROClabel(x0%,x1%,y%,t$)
+LOCAL i%
+i%=FNicon(x0%,y%-48,x1%,y%,&17000311,t$,"",0)
+ENDPROC
+
+DEF FNwritable(x0%,x1%,y%,len%,v$)
+IF v$="" THEN v$="Ktar;Pptr_write" ELSE v$+=";Ktar;Pptr_write"
+=FNicon(x0%,y%-52,x1%,y%,&0700F13D,"",v$,len%)
+
+DEF FNdisplay(x0%,x1%,y%)
+=FNicon(x0%,y%-52,x1%,y%,&1700013D,"","R2",120)
+
+DEF FNradio(x0%,x1%,y%,esg%,t$)
+=FNicon(x0%,y%-48,x1%,y%,&1700B113 OR (esg%<<16),t$,"Sradiooff,radioon",0)
+
+DEF FNbutton(x0%,x1%,y%,t$,def%)
+IF def% THEN =FNicon(x0%,y%-68,x1%,y%,&1700313D,t$,"R6,3",0)
+=FNicon(x0%,y%-60,x1%,y%-8,&1700313D,t$,"R5,3",0)
+
+REM a group box headed T$ from TOP% down (made first, so it's under the
+REM icons in it; PROCgroup_end sets its bottom)
+DEF FNgroup(top%,t$)
+LOCAL i%,j%
+i%=FNicon(16,top%-100,W%-16,top%,&1700011D,"","R4",0)
+j%=FNicon(48,top%-24,48+LEN(t$)*16+24,top%+24,&17000139,t$,"",0)
+=i%
+
+DEF PROCgroup_end(i%,top%,bot%)
+SYS "Wimp_ResizeIcon",win%,i%,16,bot%,W%-16,top%
+ENDPROC
+
+
+DEF FNoption(x0%,x1%,y%,t$)
+=FNicon(x0%,y%-48,x1%,y%,&17003113,t$,"Soptoff,opton",0)
+
+DEF FNcycle(x0%,x1%,y%,t$)
+=FNicon(x0%,y%-52,x1%,y%,&1700313D,t$,"R5,3",8)
+
+DEF PROCwindow
+LOCAL b%,y%,top%,L%,F%,R%,r%,x%
+W%=1600 : L%=24 : F%=230 : R%=W%-48 : C2%=F%+450 : C3%=F%+900
+b%=blk%+1024
+b%!0=0 : b%!4=0 : b%!8=W% : b%!12=1000
+b%!16=0 : b%!20=0 : b%!24=-1
+b%!28=&87000012
+b%?32=7 : b%?33=2 : b%?34=7 : b%?35=1 : b%?36=3 : b%?37=1 : b%?38=12 : b%?39=0
+b%!40=0 : b%!44=-1900 : b%!48=W% : b%!52=0
+b%!56=&13D : b%!60=0 : b%!64=1 : b%!68=0
+b%!72=FNstr(title$,0) : b%!76=-1 : b%!80=14
+b%!84=0
+SYS "Wimp_CreateWindow",,b% TO win%
+
+REM The firewall
+y%=-40 : top%=y%+16 : g%=FNgroup(top%,"Firewall")
+y%-=40
+ic%(1)=FNoption(L%+16,R%,y%,"Turn the firewall on")
+y%-=60
+PROClabel(L%,F%-12,y%,"Coming in")
+ic%(2)=FNradio(F%,C2%+40,y%,1,"Block unless let in below")
+ic%(3)=FNradio(C2%+60,R%,y%,1,"Let everything in")
+y%-=56
+PROClabel(L%,F%-12,y%,"Let in")
+ic%(4)=FNoption(F%,C2%-10,y%,"File sharing (ShareFS)")
+ic%(5)=FNoption(C2%,C3%-10,y%,"Windows sharing (LanMan)")
+ic%(6)=FNoption(C3%,R%,y%,"Web server")
+y%-=52
+ic%(7)=FNoption(F%,C2%-10,y%,"Remote desktop (VNC)")
+ic%(8)=FNoption(C2%,C3%-10,y%,"SSH")
+ic%(9)=FNoption(C3%,R%,y%,"FTP server")
+y%-=60
+PROClabel(L%,F%-12,y%,"Going out")
+ic%(10)=FNradio(F%,C2%+40,y%,2,"Let everything out")
+ic%(11)=FNradio(C2%+60,R%,y%,2,"Only what's let out below")
+y%-=56
+PROClabel(L%,F%-12,y%,"Let out")
+ic%(12)=FNoption(F%,C2%-10,y%,"Web")
+ic%(13)=FNoption(C2%,C3%-10,y%,"Email")
+ic%(14)=FNoption(C3%,R%,y%,"News")
+y%-=52
+ic%(15)=FNoption(F%,C2%-10,y%,"FTP")
+ic%(16)=FNoption(C2%,C3%-10,y%,"File sharing (ShareFS)")
+ic%(17)=FNoption(C3%,R%,y%,"Windows sharing (LanMan)")
+y%-=52
+ic%(18)=FNoption(F%,C2%-10,y%,"Time (NTP)")
+PROClabel(C2%,R%,y%,"(names and Linux's own updates always go)")
+y%-=60
+PROClabel(L%,F%-12,y%,"Also")
+ic%(19)=FNoption(F%,C2%-10,y%,"Answer pings")
+ic%(20)=FNoption(C2%,C3%-10,y%,"Trust the local network")
+ic%(21)=FNoption(C3%,R%,y%,"Log what's blocked")
+y%-=72
+PROCgroup_end(g%,top%,y%)
+
+REM Advanced
+y%-=56 : top%=y%+16 : g%=FNgroup(top%,"Advanced")
+y%-=40
+ic%(22)=FNoption(L%+16,C2%-10,y%,"Use these rules too (checked first)")
+ic%(23)=FNbutton(C2%,C3%-10,y%+4,"Rules in use...",FALSE)
+ic%(29)=FNbutton(C3%,R%,y%+4,"Edit nftables rules...",FALSE)
+y%-=56
+PROClabel(L%+16,L%+150,y%,"Way")
+PROClabel(L%+160,L%+300,y%,"Action")
+PROClabel(L%+310,L%+450,y%,"Protocol")
+PROClabel(L%+460,L%+880,y%,"Ports (blank: any)")
+PROClabel(L%+890,R%,y%,"Address (blank: any)")
+FOR r%=1 TO NR%
+  y%-=54
+  x%=30+(r%-1)*5
+  ic%(x%)=FNcycle(L%+16,L%+150,y%,"In")
+  ic%(x%+1)=FNcycle(L%+160,L%+300,y%,"Allow")
+  ic%(x%+2)=FNcycle(L%+310,L%+450,y%,"TCP")
+  ic%(x%+3)=FNwritable(L%+460,L%+880,y%,40,"A0-9,\-")
+  ic%(x%+4)=FNwritable(L%+890,R%,y%,44,"A0-9a-fA-F.:/")
+NEXT
+y%-=72
+PROCgroup_end(g%,top%,y%)
+
+REM Status
+y%-=56 : top%=y%+16 : g%=FNgroup(top%,"Status")
+y%-=40
+PROClabel(L%,F%-12,y%,"Firewall") : ic%(27)=FNdisplay(F%,R%,y%)
+y%-=60
+PROClabel(L%,F%-12,y%,"VPN") : ic%(28)=FNdisplay(F%,R%,y%)
+y%-=72
+PROCgroup_end(g%,top%,y%)
+
+REM buttons
+y%-=24
+ic%(25)=FNbutton(W%-460,W%-260,y%,"Cancel",FALSE)
+ic%(26)=FNbutton(W%-240,W%-24,y%,"Set",TRUE)
+H%=-(y%-84)
+ext%=b%+2000
+ext%!0=0 : ext%!4=-H% : ext%!8=W% : ext%!12=0
+SYS "Wimp_SetExtent",win%,ext%
+ENDPROC
+
+DEF PROCopen
+LOCAL b%,sw%,sh%,x%,y%,a%,i%
+SYS "OS_ReadModeVariable",-1,11 TO ,,sw%
+SYS "OS_ReadModeVariable",-1,12 TO ,,sh%
+SYS "OS_ReadModeVariable",-1,4 TO ,,ex%
+SYS "OS_ReadModeVariable",-1,5 TO ,,ey%
+sw%=(sw%+1)<<ex% : sh%=(sh%+1)<<ey%
+x%=(sw%-W%)DIV2 : y%=(sh%+H%)DIV2
+IF y%>sh%-48 THEN y%=sh%-48
+REM Configure starts plug-ins with "-openat x y"
+SYS "OS_GetEnv" TO a$
+i%=INSTR(a$,"-openat ")
+IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
+b%=blk%
+b%!0=win% : b%!4=x% : b%!8=y%-H% : b%!12=x%+W% : b%!16=y%
+b%!20=0 : b%!24=0 : b%!28=-1
+SYS "Wimp_OpenWindow",,b%
+ENDPROC
+
+REM --- icons --------------------------------------------------------------
+
+DEF FNtext(i%)
+LOCAL p%,s$
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+p%=blk%!28
+WHILE ?p%>=32 : s$+=CHR$?p% : p%+=1 : ENDWHILE
+=s$
+
+DEF PROCsettext(i%,s$)
+LOCAL p%,n%
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+p%=blk%!28 : n%=blk%!36
+s$=LEFT$(s$,n%-1)
+$p%=s$ : p%?LEN(s$)=0
+blk%!0=win% : blk%!4=i% : blk%!8=0 : blk%!12=0
+SYS "Wimp_SetIconState",,blk%
+REM keep the caret in the field
+SYS "Wimp_GetCaretPosition",,blk%+64
+IF blk%!64=win% AND blk%!68=i% THEN SYS "Wimp_SetCaretPosition",win%,i%,-1,-1,-1,LEN(s$)
+ENDPROC
+
+DEF FNon(i%)
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+=(blk%!24 AND &200000)<>0
+
+DEF PROCflag(i%,bit%,on%)
+blk%!0=win% : blk%!4=i%
+IF on% THEN blk%!8=bit% ELSE blk%!8=0
+blk%!12=bit%
+SYS "Wimp_SetIconState",,blk%
+ENDPROC
+
+DEF PROCselect(i%,on%) : PROCflag(i%,&200000,on%) : ENDPROC
+DEF PROCfade(i%,on%) : PROCflag(i%,&400000,on%) : ENDPROC
+
+
+DEF FNvar(n$)
+LOCAL l%,b%
+b%=blk%+3500
+SYS "XOS_ReadVarVal",n$,b%,255,0,3 TO ,,l%
+IF l%<0 OR l%>255 THEN =""
+b%?l%=13
+=$b%
+
+
+DEF PROCshade
+LOCAL on%,adv%,i%,r%
+on%=FNon(ic%(1)) : adv%=on% AND FNon(ic%(22))
+FOR i%=2 TO 22 : IF i%<>1 THEN PROCfade(ic%(i%),NOT on%)
+NEXT
+FOR i%=4 TO 9 : PROCfade(ic%(i%),NOT on% OR FNon(ic%(3))) : NEXT
+FOR i%=12 TO 18 : PROCfade(ic%(i%),NOT on% OR FNon(ic%(10))) : NEXT
+PROCfade(ic%(29),NOT adv%)
+FOR r%=0 TO NR%*5-1 : PROCfade(ic%(30+r%),NOT adv%) : NEXT
+ENDPROC
+
+REM --- the rules' cycling buttons ----------------------------------------
+
+DEF PROCrow_show(r%)
+LOCAL x%
+x%=30+(r%-1)*5
+IF rdir%(r%) THEN PROCsettext(ic%(x%),"Out") ELSE PROCsettext(ic%(x%),"In")
+IF ract%(r%) THEN PROCsettext(ic%(x%+1),"Block") ELSE PROCsettext(ic%(x%+1),"Allow")
+CASE rpro%(r%) OF
+  WHEN 0 : PROCsettext(ic%(x%+2),"TCP")
+  WHEN 1 : PROCsettext(ic%(x%+2),"UDP")
+  OTHERWISE : PROCsettext(ic%(x%+2),"Any")
+ENDCASE
+ENDPROC
+
+REM --- the settings -------------------------------------------------------
+
+DEF FNword(l$,n%)
+LOCAL i%
+WHILE n%>1
+  i%=INSTR(l$," ") : IF i%=0 THEN =""
+  l$=MID$(l$,i%+1) : WHILE LEFT$(l$,1)=" " : l$=MID$(l$,2) : ENDWHILE
+  n%-=1
+ENDWHILE
+i%=INSTR(l$+" "," ")
+=LEFT$(l$,i%-1)
+
+DEF FNhas(list$,w$)
+=INSTR(","+list$+",",","+w$+",")>0
+
+DEF PROCload
+LOCAL f%,l$,k$,v$,fl%,i%,r%,x%,in$,out$,en%,inb%,outb%,adv%,ping%,lan%,log%
+other$="" : in$="" : out$="" : en%=FALSE : inb%=TRUE : outb%=FALSE : adv%=FALSE
+ping%=TRUE : lan%=FALSE : log%=FALSE : r%=0
+FOR i%=1 TO NR% : rdir%(i%)=0 : ract%(i%)=0 : rpro%(i%)=0
+  PROCsettext(ic%(30+(i%-1)*5+3),"") : PROCsettext(ic%(30+(i%-1)*5+4),"")
+NEXT
+f%=0 : SYS "XOS_Find",&4F,path$+"firewall" TO f% ;fl%
+IF fl% AND 1 THEN f%=0
+IF f% THEN
+  WHILE NOT EOF#f%
+    l$=GET$#f% : k$=LEFT$(l$,INSTR(l$+"=","=")-1) : v$=MID$(l$,LEN(k$)+2)
+    CASE k$ OF
+      WHEN "enabled" : en%=(v$="on")
+      WHEN "incoming" : inb%=(v$<>"allow")
+      WHEN "outgoing" : outb%=(v$="block")
+      WHEN "allow_in" : in$=v$
+      WHEN "allow_out" : out$=v$
+      WHEN "advanced" : adv%=(v$="on")
+      WHEN "ping" : ping%=(v$="on")
+      WHEN "lan" : lan%=(v$="on")
+      WHEN "log" : log%=(v$="on")
+      WHEN "rule"
+        IF r%<NR% THEN
+          r%+=1 : x%=30+(r%-1)*5
+          rdir%(r%)=(FNword(v$,1)="out") : ract%(r%)=(FNword(v$,2)="block")
+          CASE FNword(v$,3) OF
+            WHEN "udp" : rpro%(r%)=1
+            WHEN "any" : rpro%(r%)=2
+            OTHERWISE : rpro%(r%)=0
+          ENDCASE
+          IF FNword(v$,4)<>"any" THEN PROCsettext(ic%(x%+3),FNword(v$,4))
+          IF FNword(v$,5)<>"any" THEN PROCsettext(ic%(x%+4),FNword(v$,5))
+        ENDIF
+      OTHERWISE : IF l$<>"" AND LEN(other$)+LEN(l$)<250 THEN other$+=l$+CHR$10
+    ENDCASE
+  ENDWHILE
+  CLOSE#f%
+ENDIF
+PROCselect(ic%(1),en%)
+PROCselect(ic%(2),inb%) : PROCselect(ic%(3),NOT inb%)
+PROCselect(ic%(10),NOT outb%) : PROCselect(ic%(11),outb%)
+FOR i%=0 TO 5 : PROCselect(ic%(4+i%),FNhas(in$,inname$(i%))) : NEXT
+FOR i%=0 TO 6 : PROCselect(ic%(12+i%),FNhas(out$,outname$(i%))) : NEXT
+PROCselect(ic%(19),ping%) : PROCselect(ic%(20),lan%) : PROCselect(ic%(21),log%)
+PROCselect(ic%(22),adv%)
+FOR i%=1 TO NR% : PROCrow_show(i%) : NEXT
+ENDPROC
+
+DEF FNonoff(i%)
+IF FNon(ic%(i%)) THEN ="on"
+="off"
+
+DEF PROCsave
+LOCAL f%,i%,x%,in$,out$,p$,a$
+FOR i%=0 TO 5 : IF FNon(ic%(4+i%)) THEN in$+=","+inname$(i%)
+NEXT
+FOR i%=0 TO 6 : IF FNon(ic%(12+i%)) THEN out$+=","+outname$(i%)
+NEXT
+f%=OPENOUT(path$+"firewall")
+IF f%=0 THEN ERROR 1,"Can't write "+path$+"firewall"
+BPUT#f%,"enabled="+FNonoff(1)
+IF FNon(ic%(3)) THEN BPUT#f%,"incoming=allow" ELSE BPUT#f%,"incoming=block"
+IF FNon(ic%(11)) THEN BPUT#f%,"outgoing=block" ELSE BPUT#f%,"outgoing=allow"
+BPUT#f%,"allow_in="+MID$(in$,2)
+BPUT#f%,"allow_out="+MID$(out$,2)
+BPUT#f%,"ping="+FNonoff(19)
+BPUT#f%,"lan="+FNonoff(20)
+BPUT#f%,"log="+FNonoff(21)
+BPUT#f%,"advanced="+FNonoff(22)
+FOR i%=1 TO NR%
+  x%=30+(i%-1)*5
+  p$=FNtext(ic%(x%+3)) : a$=FNtext(ic%(x%+4))
+  IF p$<>"" OR a$<>"" THEN
+    IF p$="" THEN p$="any"
+    IF a$="" THEN a$="any"
+    IF rdir%(i%) THEN l$="out" ELSE l$="in"
+    IF ract%(i%) THEN l$+=" block" ELSE l$+=" allow"
+    CASE rpro%(i%) OF
+      WHEN 0 : l$+=" tcp"
+      WHEN 1 : l$+=" udp"
+      OTHERWISE : l$+=" any"
+    ENDCASE
+    BPUT#f%,"rule="+l$+" "+p$+" "+a$
+  ENDIF
+NEXT
+IF other$<>"" THEN BPUT#f%,other$;
+CLOSE#f%
+ENDPROC
+
+REM the user's own nftables rules: made with an example if there are none
+DEF PROCedit_nft
+LOCAL f%,o%,n$
+n$=path$+"firewall/nft"
+SYS "XOS_File",17,n$ TO o%
+IF o%=0 THEN
+  f%=OPENOUT(n$)
+  IF f%=0 THEN ERROR 1,"Can't write "+n$
+  BPUT#f%,"# nftables rules of your own, used when the Linux firewall's"
+  BPUT#f%,"# ""Use these rules too"" is on (the other settings are the"
+  BPUT#f%,"# table ""rol""). Make a table of your own, and start with"
+  BPUT#f%,"# these two lines so it's replaced each time, for example:"
+  BPUT#f%,"#"
+  BPUT#f%,"# table inet mine"
+  BPUT#f%,"# delete table inet mine"
+  BPUT#f%,"# table inet mine {"
+  BPUT#f%,"#   chain output {"
+  BPUT#f%,"#     type filter hook output priority 10;"
+  BPUT#f%,"#     tcp dport 25 reject;"
+  BPUT#f%,"#   }"
+  BPUT#f%,"# }"
+  BPUT#f%,"#"
+  BPUT#f%,"# Save it and the firewall uses it at once; if it has a mistake"
+  BPUT#f%,"# the window's Status says where, and the rest still works."
+  CLOSE#f%
+ENDIF
+SYS "XOS_File",18,n$,&FFF
+SYS "XOS_CLI","Filer_Run "+n$
+ENDPROC
+
+REM the rules as Linux has them (rol-netd writes them to fwrules)
+DEF PROCshow_rules
+LOCAL f%,o%,t%,t0%
+SYS "XOS_File",6,path$+"fwrules"
+f%=OPENOUT(path$+"request")
+IF f%=0 THEN ERROR 1,"Can't write "+path$+"request"
+BPUT#f%,"fwdump"
+CLOSE#f%
+SYS "Hourglass_On"
+SYS "OS_ReadMonotonicTime" TO t0%
+REPEAT
+  SYS "XOS_File",17,path$+"fwrules" TO o%
+  SYS "OS_ReadMonotonicTime" TO t%
+UNTIL o%=1 OR t%-t0%>400
+SYS "Hourglass_Off"
+IF o%<>1 THEN ERROR 1,"No answer from rol-netd (is it running?)"
+SYS "XOS_File",18,path$+"fwrules",&FFF
+SYS "XOS_CLI","Filer_Run "+path$+"fwrules"
+ENDPROC
+
+REM --- events -------------------------------------------------------------
+
+DEF PROCclick(b%,w%,i%)
+LOCAL r%,k%
+IF w%<>win% THEN ENDPROC
+IF i%>=0 AND i%=ic%(29) THEN IF b% AND 5 THEN PROCedit_nft : ENDPROC
+IF i%>=0 AND i%=ic%(23) THEN IF b% AND 5 THEN PROCshow_rules : ENDPROC
+FOR r%=1 TO NR%
+  k%=30+(r%-1)*5
+  IF i%=ic%(k%) THEN rdir%(r%)=NOT rdir%(r%) : PROCrow_show(r%) : ENDPROC
+  IF i%=ic%(k%+1) THEN ract%(r%)=NOT ract%(r%) : PROCrow_show(r%) : ENDPROC
+  IF i%=ic%(k%+2) THEN
+    IF b% AND 1 THEN rpro%(r%)=(rpro%(r%)+2) MOD 3 ELSE rpro%(r%)=(rpro%(r%)+1) MOD 3
+    PROCrow_show(r%) : ENDPROC
+  ENDIF
+NEXT
+CASE i% OF
+  WHEN ic%(2),ic%(3) : PROCradio(i%,2,3) : PROCshade
+  WHEN ic%(10),ic%(11) : PROCradio(i%,10,11) : PROCshade
+  WHEN ic%(1),ic%(4),ic%(5),ic%(6),ic%(7),ic%(8),ic%(9),ic%(12),ic%(13),ic%(14),ic%(15),ic%(16),ic%(17),ic%(18),ic%(19),ic%(20),ic%(21),ic%(22)
+    PROCselect(i%,NOT FNon(i%)) : PROCshade
+  WHEN ic%(25)
+    IF b% AND 4 THEN quit%=TRUE
+    IF b% AND 1 THEN PROCload : PROCshade
+  WHEN ic%(26)
+    IF b% AND 5 THEN PROCsave : stale%=0 : PROCstatus
+    IF b% AND 4 THEN quit%=TRUE
+ENDCASE
+ENDPROC
+
+DEF PROCradio(i%,a%,b%)
+LOCAL j%
+FOR j%=a% TO b% : PROCselect(ic%(j%),ic%(j%)=i%) : NEXT
+ENDPROC
+
+DEF PROCkey(k%)
+CASE k% OF
+  WHEN 13 : PROCsave : quit%=TRUE
+  WHEN 27 : quit%=TRUE
+  OTHERWISE : SYS "Wimp_ProcessKey",k%
+ENDCASE
+ENDPROC
+
+REM --- the status ---------------------------------------------------------
+
+DEF PROCreadstatus(leaf$)
+LOCAL f%,l$,k$,fl%
+nst%=0 : f%=0
+SYS "XOS_Find",&4F,path$+leaf$ TO f% ;fl%
+IF fl% AND 1 THEN f%=0
+IF f%=0 THEN ENDPROC
+WHILE NOT EOF#f% AND nst%<30
+  l$=GET$#f% : k$=LEFT$(l$,INSTR(l$+"=","=")-1)
+  nst%+=1 : st$(nst%)=k$ : sv$(nst%)=MID$(l$,LEN(k$)+2)
+ENDWHILE
+CLOSE#f%
+ENDPROC
+
+DEF FNs(k$)
+LOCAL i%
+FOR i%=1 TO nst%
+  IF st$(i%)=k$ THEN =sv$(i%)
+NEXT
+=""
+
+DEF PROCshow(n%,s$)
+IF s$=shown$(n%) THEN ENDPROC
+shown$(n%)=s$
+PROCsettext(ic%(n%),s$)
+ENDPROC
+
+DEF PROCstatus
+LOCAL s$
+PROCreadstatus("fwstatus")
+IF nst%=0 THEN
+  PROCshow(27,"No status from Linux ("+path$+"fwstatus): is rol-netd running?")
+  PROCshow(28,"")
+  ENDPROC
+ENDIF
+IF FNs("time")=lastt$ THEN stale%+=1 ELSE stale%=0 : lastt$=FNs("time")
+s$=FNs("message")
+IF FNs("state")="error" THEN s$="Not working: "+s$
+IF stale%>=5 THEN s$="rol-netd isn't updating the status (is it running? does it know the firewall?)"
+PROCshow(27,s$)
+CASE FNs("killswitch") OF
+  WHEN "on" : s$="Kill switch on: only the VPN's traffic goes out"
+  WHEN "blocking" : s$="Kill switch on, the VPN isn't connected: nothing goes out"
+  OTHERWISE : s$="No kill switch (Linux VPN)"
+ENDCASE
+PROCshow(28,s$)
+ENDPROC

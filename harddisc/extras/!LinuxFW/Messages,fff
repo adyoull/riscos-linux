@@ -1,0 +1,8 @@
+# Messages file for LinuxFW
+_TaskName:Linux firewall
+_Purpose:The firewall of RISC OS on Linux (Linux's nftables)
+_Author:Andrew Youll, 2026
+_Version:1.00 (21-Dec-26)
+_ConfigText:Linux firewall
+_ConfigHelp:Click SELECT to choose what can reach RISC OS on Linux from the network and what RISC OS can reach, with rules of your own if you need them.
+_ConfigSprite:co_linuxfw

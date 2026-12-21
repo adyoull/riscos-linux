@@ -1,0 +1,3 @@
+| LinuxVPN: Configure's plug-in for the VPN of RISC OS on Linux
+If "<LinuxVPN$Dir>" = "" then Set LinuxVPN$Dir <Obey$Dir>
+IconSprites <LinuxVPN$Dir>.!Sprites

@@ -1,0 +1,53 @@
+Linux VPN 1.00
+==============
+
+A VPN for RISC OS on Linux, from Configure.
+
+RISC OS on Linux uses Linux's network, so a VPN on Linux carries all of
+RISC OS's traffic. This plug-in tells rol-netd, the Linux side of the
+network, to run OpenVPN with a profile you give it, and shows what it's
+doing.
+
+VPN (OpenVPN)
+  Connect through the VPN   Connects, and reconnects if the connection
+              drops, until it's turned off.
+  Server      The OpenVPN profile (an .ovpn file) to use. Drag a profile
+              from a Filer window to this window to add it; Choose...
+              picks one of those added; Profiles opens the directory they
+              are kept in (/riscos/net/vpnprofiles), to tidy it.
+              NordVPN: in your Nord Account, choose NordVPN, then "Set up
+              NordVPN manually", and download a server's OpenVPN UDP (or
+              TCP) configuration file.
+  User name, Password   The VPN service's user name and password, if the
+              profile needs them. NordVPN: the "service credentials"
+              shown on the same page (letters and numbers), not your
+              email address and password.
+  Kill switch While "Connect through the VPN" is on, nothing goes out
+              except through the VPN: if it drops, or hasn't connected
+              yet, RISC OS reaches nothing outside (Linux's own look-ups
+              of the VPN server and DHCP still go).
+              "but still reach the local network" lets RISC OS reach
+              printers and file servers on the local network (10.x,
+              172.16-31.x, 192.168.x), but not its name server: names are
+              looked up through the VPN.
+
+Status shows whether the VPN is connected, the server, the address RISC OS
+has on the VPN and the VPN's name servers (RISC OS's Resolver uses them
+while it's connected), and what OpenVPN last said. OpenVPN's own log is
+the Linux file /run/rol-vpn/log.
+
+Set (or Return) saves the settings and closes the window; Set with ADJUST
+saves them and leaves it open. Cancel closes it; Cancel with ADJUST puts
+back the settings saved. The settings take effect at once, and are kept
+in the Linux file /riscos/net/vpn (with the password, in plain text:
+anyone who can read the SD card can read it).
+
+A profile can't run programs: rol-netd gives OpenVPN a copy without the
+lines that would (up, down, plugin and the like).
+
+It needs Debian's openvpn (installed with riscos-support) and a kernel
+with TUN (all of RISC OS on Linux's kernels; the Raspberry Pi's from
+6.6.78-20) and, for the kill switch, nftables (see the Linux firewall
+plug-in).
+
+Copyright (c) 2026 Andrew Youll. MIT licence.

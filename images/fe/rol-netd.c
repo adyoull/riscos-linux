@@ -26,13 +26,19 @@
  *   status: interface, type, mac, link, state, address, netmask, gateway,
  *     dns, lease, rx, tx, ssid, signal, freq, interfaces, message, time
  *
- *   request: "scan" asks for a Wi-Fi scan; the networks found go to
+ *   firewall, vpn, fwstatus, vpnstatus: the firewall and the VPN (see
+ *     "the firewall (nftables) and the VPN (OpenVPN)" below)
+ *
+ *   request: "fwdump" writes the firewall's rules as the kernel has them
+ *     (nft list ruleset) to /riscos/net/fwrules; "scan" asks for a Wi-Fi
+ *     scan; the networks found go to
  *     /riscos/net/scan, one per line: signal (dBm) TAB security TAB name
  *
  * Wi-Fi is wpa_supplicant's (/opt/riscos/wpa_supplicant, nl80211), run by
  * this and spoken to through its control socket. Run as "rol-netd" by init;
  * "rol-netd -d DIR -r FILE" uses DIR instead of /riscos/net and FILE
- * instead of /etc/resolv.conf (for testing).
+ * instead of /etc/resolv.conf (for testing); -n, -o and -R: nft,
+ * openvpn and /run/rol-vpn elsewhere.
  *
  * What happens (links up and down, addresses, wpa_supplicant) goes to
  * /riscos/net/log.txt, with wpa_supplicant's own messages in
@@ -331,13 +337,35 @@ static struct
   char domain[64];              /* DHCP's domain name (option 15), or "" */
 } cur;
 
+/* the VPN's name servers (pushed by its server), used instead of the
+   network's while it's connected so names aren't looked up outside it */
+static struct
+{
+  int connected, ndns;
+  uint32_t dns[3];
+} vdns;
+
+static int
+dns_list (const uint32_t **d)
+{
+  if (vdns.connected && vdns.ndns)
+    {
+      *d = vdns.dns;
+      return vdns.ndns;
+    }
+  *d = cur.dns;
+  return cur.ndns;
+}
+
 static void
 write_resolv (void)
 {
   char text[256] = "", a[INET_ADDRSTRLEN];
-  for (int i = 0; i < cur.ndns; i++)
+  const uint32_t *dns;
+  int ndns = dns_list (&dns);
+  for (int i = 0; i < ndns; i++)
     {
-      inet_ntop (AF_INET, &cur.dns[i], a, sizeof a);
+      inet_ntop (AF_INET, &dns[i], a, sizeof a);
       size_t l = strlen (text);
       snprintf (text + l, sizeof text - l, "nameserver %s\n", a);
     }
@@ -1042,9 +1070,11 @@ status_write (const char *all, const char *type)
   ADD ("netmask=%s\n", cur.ip ? a : "");
   inet_ntop (AF_INET, &cur.gw, a, sizeof a);
   ADD ("gateway=%s\ndns=", cur.gw ? a : "");
-  for (int i = 0; i < cur.ndns; i++)
+  const uint32_t *dns;
+  int ndns = dns_list (&dns);
+  for (int i = 0; i < ndns; i++)
     {
-      inet_ntop (AF_INET, &cur.dns[i], a, sizeof a);
+      inet_ntop (AF_INET, &dns[i], a, sizeof a);
       ADD ("%s%s", i ? " " : "", a);
     }
   ADD ("\ndomain=%s\nlease=%ld\n", cur.domain, cur.expires ? (long) (cur.expires - now ()) : 0L);
@@ -1109,6 +1139,1090 @@ apply_manual (const char *ifn)
   say ("%s has address %s (manual)", ifn, conf.address);
 }
 
+/* --- the firewall (nftables) and the VPN (OpenVPN) ---------------------
+
+   Configure's Linux firewall and Linux VPN plug-ins write these, and read
+   fwstatus and vpnstatus back:
+
+   firewall (key=value; all off unless enabled=on)
+     enabled=off         on: the rules below are used
+     incoming=block      block: only what's allowed comes in (replies to
+                         RISC OS's own connections always do); allow: all
+     outgoing=allow      block: RISC OS (not Linux's own services, such
+                         as Updates) reaches only what's allowed
+     allow_in=           services let in: sharefs, lanman, web, vnc, ssh, ftp
+     allow_out=          services let out: web, mail, news, ftp, sharefs,
+                         lanman, time (name servers and DHCP always)
+     lan=off             on: anything to and from the local network
+     ping=on             on: answer pings
+     log=off             on: blocked connections go to the kernel's log
+     advanced=off        on: the rule= lines, and /riscos/net/firewall.nft
+     rule=DIR ACTION PROTO PORTS ADDRESS   in or out, allow or block,
+                         tcp, udp or any, ports (80,443,6000-6010) or any,
+                         an address (192.168.1.0/24) or any; checked
+                         first, in order
+   firewall.nft: nftables' own rules, included as they are (advanced=on)
+
+   vpn
+     enabled=off         on: connect, and stay connected
+     profile=NAME        /riscos/net/vpnprofiles/NAME: an OpenVPN profile
+                         (.ovpn), such as NordVPN's
+     user= password=     the VPN service's user name and password
+     killswitch=on       on: nothing leaves except through the VPN while
+                         enabled=on, connected or not
+     lan=on              (kill switch) the local network is still reached
+
+   The firewall is the nftables table "rol" (inet, or ip where the kernel
+   has no IPv6), replaced as a whole each time. OpenVPN is Debian's
+   (/usr/sbin/openvpn), run by this as root with a copy of the profile
+   without what would run programs or load plug-ins (RISC OS writes the
+   profiles; it runs as "riscos"). Its packets carry mark 0x524f4c, which
+   the kill switch lets out; its log is /run/rol-vpn/log. */
+
+#define FW_MARK 0x524f4c
+static const char *nft_bin = "/usr/sbin/nft";
+static const char *ovpn_bin = "/usr/sbin/openvpn";
+static const char *vpn_run = "/run/rol-vpn";
+
+struct fwconf
+{
+  int enabled, in_block, out_block, lan, ping, log, advanced;
+  char allow_in[128], allow_out[128];
+  int nrules;
+  char rules[16][100];
+};
+
+struct vpnconf
+{
+  int enabled, killswitch, lan;
+  char profile[128], user[128], password[128];
+};
+
+static struct fwconf fw;
+static struct vpnconf vc;
+static time_t fw_mtime = -1, vpn_mtime = -1, nft_mtime = -1;
+
+static struct
+{
+  pid_t pid;
+  int connected, authfail, failed;
+  double restart_at, started;
+  off_t logpos;
+  char server[64], address[32], message[160], state[16];
+} vpn;
+
+static int
+onoff (const char *v)
+{
+  return !strcasecmp (v, "on") || !strcasecmp (v, "yes") || !strcmp (v, "1");
+}
+
+/* read a key=value file into callbacks */
+static int
+kv_file (const char *leaf, char *buf, size_t n, time_t *mt)
+{
+  char p[300];
+  struct stat st;
+  path (p, sizeof p, leaf);
+  *mt = stat (p, &st) == 0 ? st.st_mtime : 0;
+  int fd = open (p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    {
+      buf[0] = 0;
+      return -1;
+    }
+  ssize_t r = read (fd, buf, n - 1);
+  close (fd);
+  buf[r > 0 ? r : 0] = 0;
+  return 0;
+}
+
+static void
+fw_read (struct fwconf *f)
+{
+  char buf[4096];
+  time_t mt;
+  memset (f, 0, sizeof *f);
+  f->in_block = 1;
+  f->ping = 1;
+  kv_file ("firewall", buf, sizeof buf, &mt);
+  for (char *l = strtok (buf, "\r\n"); l; l = strtok (NULL, "\r\n"))
+    {
+      char *v = strchr (l, '=');
+      if (!v)
+        continue;
+      *v++ = 0;
+      if (!strcmp (l, "enabled")) f->enabled = onoff (v);
+      else if (!strcmp (l, "incoming")) f->in_block = strcasecmp (v, "allow") != 0;
+      else if (!strcmp (l, "outgoing")) f->out_block = !strcasecmp (v, "block");
+      else if (!strcmp (l, "lan")) f->lan = onoff (v);
+      else if (!strcmp (l, "ping")) f->ping = onoff (v);
+      else if (!strcmp (l, "log")) f->log = onoff (v);
+      else if (!strcmp (l, "advanced")) f->advanced = onoff (v);
+      else if (!strcmp (l, "allow_in")) snprintf (f->allow_in, sizeof f->allow_in, "%s", v);
+      else if (!strcmp (l, "allow_out")) snprintf (f->allow_out, sizeof f->allow_out, "%s", v);
+      else if (!strcmp (l, "rule") && f->nrules < 16)
+        snprintf (f->rules[f->nrules++], sizeof f->rules[0], "%s", v);
+    }
+}
+
+static void
+vpn_read (struct vpnconf *c)
+{
+  char buf[2048];
+  time_t mt;
+  memset (c, 0, sizeof *c);
+  c->killswitch = 1;
+  c->lan = 1;
+  kv_file ("vpn", buf, sizeof buf, &mt);
+  for (char *l = strtok (buf, "\r\n"); l; l = strtok (NULL, "\r\n"))
+    {
+      char *v = strchr (l, '=');
+      if (!v)
+        continue;
+      *v++ = 0;
+      if (!strcmp (l, "enabled")) c->enabled = onoff (v);
+      else if (!strcmp (l, "killswitch")) c->killswitch = onoff (v);
+      else if (!strcmp (l, "lan")) c->lan = onoff (v);
+      else if (!strcmp (l, "profile")) snprintf (c->profile, sizeof c->profile, "%s", v);
+      else if (!strcmp (l, "user")) snprintf (c->user, sizeof c->user, "%s", v);
+      else if (!strcmp (l, "password")) snprintf (c->password, sizeof c->password, "%s", v);
+    }
+  /* RISC OS's name for it (uk123/nordvpn/com/udp) or Linux's */
+  for (char *s = c->profile; *s; s++)
+    if (*s == '/')
+      *s = '.';
+}
+
+/* --- the ruleset --- */
+
+static const struct service
+{
+  const char *name, *tcp, *udp;
+} services_in[] = {
+  { "sharefs", NULL, "32768-32772" },           /* ShareFS, Freeway (AUN) */
+  { "lanman", "139, 445", "137, 138" },         /* NetBIOS: LanManFS's names */
+  { "web", "80, 443", NULL },
+  { "vnc", "5900-5901", NULL },
+  { "ssh", "22", NULL },
+  { "ftp", "21", NULL },
+  { NULL, NULL, NULL }
+}, services_out[] = {
+  { "web", "80, 443, 8080", "443" },
+  { "mail", "25, 110, 143, 465, 587, 993, 995", NULL },
+  { "news", "119, 563", NULL },
+  { "ftp", "20, 21", NULL },
+  { "sharefs", NULL, "32768-32772" },
+  { "lanman", "139, 445", "137, 138" },
+  { "time", NULL, "123" },
+  { NULL, NULL, NULL }
+};
+
+static int
+has_word (const char *list, const char *w)
+{
+  char b[128];
+  snprintf (b, sizeof b, "%s", list);
+  for (char *t = strtok (b, ", "); t; t = strtok (NULL, ", "))
+    if (!strcasecmp (t, w))
+      return 1;
+  return 0;
+}
+
+static int
+only (const char *s, const char *ok)
+{
+  if (!*s)
+    return 0;
+  for (; *s; s++)
+    if (!strchr (ok, *s))
+      return 0;
+  return 1;
+}
+
+/* a rule= line as nftables, or -1 if it isn't one (only these characters
+   reach nft, so a rule can't be more than a rule) */
+static int
+rule_nft (const char *r, int out, int inet, char *o, size_t n)
+{
+  char b[100], *w[6];
+  int nw = 0;
+  snprintf (b, sizeof b, "%s", r);
+  for (char *t = strtok (b, " \t"); t && nw < 6; t = strtok (NULL, " \t"))
+    w[nw++] = t;
+  if (nw != 5)
+    return -1;
+  for (int i = 0; i < 5; i++)
+    for (char *s = w[i]; *s; s++)
+      *s = (char) tolower ((unsigned char) *s);
+  int isout = !strcmp (w[0], "out");
+  if (!isout && strcmp (w[0], "in"))
+    return -1;
+  if (isout != out)
+    return 1;
+  int allow = !strcmp (w[1], "allow");
+  if (!allow && strcmp (w[1], "block"))
+    return -1;
+  const char *proto = w[2];
+  if (strcmp (proto, "tcp") && strcmp (proto, "udp") && strcmp (proto, "any"))
+    return -1;
+  char ports[64] = "";
+  if (strcmp (w[3], "any"))
+    {
+      if (!only (w[3], "0123456789,-") || strlen (w[3]) > 60)
+        return -1;
+      /* "80,443" -> "{ 80, 443 }" */
+      int l = snprintf (ports, sizeof ports, "{ ");
+      for (char *s = w[3]; *s && l < 60; s++)
+        l += *s == ',' ? snprintf (ports + l, sizeof ports - l, ", ")
+                       : snprintf (ports + l, sizeof ports - l, "%c", *s);
+      snprintf (ports + l, sizeof ports - l, " }");
+    }
+  char addr[80] = "";
+  if (strcmp (w[4], "any"))
+    {
+      int v6 = strchr (w[4], ':') != NULL;
+      if (!only (w[4], "0123456789abcdef.:/") || (v6 && !inet))
+        return -1;
+      snprintf (addr, sizeof addr, "%s %s %s ", v6 ? "ip6" : "ip", out ? "daddr" : "saddr", w[4]);
+    }
+  char pr[96] = "";
+  if (ports[0] && strcmp (proto, "any"))
+    snprintf (pr, sizeof pr, "%s dport %s ", proto, ports);
+  else if (ports[0])
+    snprintf (pr, sizeof pr, "meta l4proto { tcp, udp } th dport %s ", ports);
+  else if (strcmp (proto, "any"))
+    snprintf (pr, sizeof pr, "meta l4proto %s ", proto);
+  snprintf (o, n, "    %s%s%s\n", addr, pr,
+            allow ? "accept" : out ? "reject" : "drop");
+  return 0;
+}
+
+#define LAN4 "{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 }"
+
+/* the whole ruleset for nft -f, or "" if there's nothing to do */
+static void
+ruleset (char *t, size_t n, int inet, int with_custom, int *nbad)
+{
+  int l = 0;
+#define R(...) l += snprintf (t + l, n - l > 0 ? n - l : 0, __VA_ARGS__)
+  const char *fam = inet ? "inet" : "ip";
+  int ks = vc.enabled && vc.killswitch;
+  *nbad = 0;
+  t[0] = 0;
+  R ("table %s rol\ndelete table %s rol\n", fam, fam);
+  if (!fw.enabled && !ks)
+    return;
+  R ("table %s rol {\n", fam);
+
+  /* coming in */
+  if (fw.enabled)
+    {
+      R ("  chain input {\n    type filter hook input priority filter; policy %s;\n",
+         fw.in_block ? "drop" : "accept");
+      R ("    iif \"lo\" accept\n    ct state established,related accept\n    ct state invalid drop\n");
+      R ("    udp sport 67 udp dport 68 accept\n");
+      if (inet)
+        R ("    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert, packet-too-big } accept\n");
+      R ("    icmp type { destination-unreachable, time-exceeded } accept\n");
+      if (fw.advanced)
+        for (int i = 0; i < fw.nrules; i++)
+          {
+            char o[200];
+            int r = rule_nft (fw.rules[i], 0, inet, o, sizeof o);
+            if (r == 0)
+              R ("%s", o);
+            else if (r < 0)
+              ++*nbad;
+          }
+      if (fw.ping)
+        {
+          R ("    icmp type echo-request limit rate 10/second accept\n");
+          if (inet)
+            R ("    icmpv6 type echo-request limit rate 10/second accept\n");
+        }
+      if (fw.lan)
+        {
+          R ("    ip saddr " LAN4 " accept\n");
+          if (inet)
+            R ("    ip6 saddr { fe80::/10, fc00::/7 } accept\n");
+        }
+      for (const struct service *s = services_in; s->name; s++)
+        if (has_word (fw.allow_in, s->name))
+          {
+            if (s->tcp)
+              R ("    tcp dport { %s } accept\n", s->tcp);
+            if (s->udp)
+              R ("    udp dport { %s } accept\n", s->udp);
+          }
+      if (fw.log && fw.in_block)
+        {
+          /* not broadcasts (RISC OS's own Freeway and mDNS come back) */
+          R ("    meta pkttype { broadcast, multicast } drop\n");
+          R ("    limit rate 6/minute log prefix \"rol-fw in: \"\n");
+        }
+      R ("  }\n");
+    }
+
+  /* going out: the firewall's rules, then (a chain of its own, which a
+     packet must pass as well) the VPN's kill switch */
+  if (fw.enabled && (fw.out_block || fw.advanced))
+    {
+      R ("  chain output {\n    type filter hook output priority filter; policy accept;\n");
+      R ("    oif \"lo\" accept\n    ct state established,related accept\n");
+      if (fw.advanced)
+        for (int i = 0; i < fw.nrules; i++)
+          {
+            char o[200];
+            int r = rule_nft (fw.rules[i], 1, inet, o, sizeof o);
+            if (r == 0)
+              R ("%s", o);
+            else if (r < 0)
+              ++*nbad;
+          }
+      if (fw.out_block)
+        {
+          /* Linux's own services (Updates, the clock, OpenVPN) aren't
+             RISC OS's: they always go */
+          R ("    meta skuid 0 accept\n");
+          R ("    meta l4proto { tcp, udp } th dport 53 accept\n    udp dport 67 accept\n");
+          R ("    icmp type echo-request accept\n");
+          if (inet)
+            R ("    icmpv6 type { echo-request, nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n");
+          if (fw.lan)
+            {
+              R ("    ip daddr " LAN4 " accept\n");
+              R ("    ip daddr 224.0.0.0/4 accept\n    ip daddr 255.255.255.255 accept\n");
+              if (inet)
+                R ("    ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept\n");
+            }
+          for (const struct service *s = services_out; s->name; s++)
+            if (has_word (fw.allow_out, s->name))
+              {
+                if (s->tcp)
+                  R ("    tcp dport { %s } accept\n", s->tcp);
+                if (s->udp)
+                  R ("    udp dport { %s } accept\n", s->udp);
+              }
+          if (fw.log)
+            R ("    limit rate 6/minute log prefix \"rol-fw out: \"\n");
+          R ("    reject\n");
+        }
+      R ("  }\n");
+    }
+  if (ks)
+    {
+      /* OpenVPN's own packets, the tunnel, Linux's (root's) look-ups of
+         the VPN server and DHCP; RISC OS's names only through the tunnel
+         (unless it gives no name servers) */
+      R ("  chain killswitch {\n    type filter hook output priority filter + 10; policy accept;\n");
+      R ("    oif \"lo\" accept\n");
+      R ("    meta mark 0x%x accept\n    oifname \"tun*\" accept\n", FW_MARK);
+      R ("    meta skuid 0 meta l4proto { tcp, udp } th dport 53 accept\n");
+      R ("    udp sport 68 udp dport 67 accept\n");
+      if (vc.lan)
+        {
+          if (!(vpn.connected && !vdns.ndns))
+            R ("    ip daddr " LAN4 " meta l4proto { tcp, udp } th dport 53 reject\n");
+          R ("    ip daddr " LAN4 " accept\n");
+          R ("    ip daddr 224.0.0.0/4 accept\n    ip daddr 255.255.255.255 accept\n");
+          if (inet)
+            R ("    ip6 daddr { fe80::/10, fc00::/7, ff00::/8 } accept\n");
+        }
+      if (inet)
+        R ("    icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept\n");
+      if (fw.enabled && fw.log)
+        R ("    limit rate 6/minute log prefix \"rol-vpn kill: \"\n");
+      R ("    reject\n  }\n");
+    }
+  R ("}\n");
+  if (with_custom)
+    {
+      char p[300];
+      path (p, sizeof p, "firewall.nft");
+      R ("include \"%s\"\n", p);
+    }
+#undef R
+}
+
+/* the tables firewall.nft makes, so they go when it's no longer used */
+static char custom_tables[512];
+
+static void
+custom_tables_note (const char *file)
+{
+  char b[8192], *e;
+  custom_tables[0] = 0;
+  if (read_small (file, b, sizeof b) <= 0)
+    return;
+  for (char *l = b; l && *l; l = e)
+    {
+      e = strchr (l, '\n');
+      if (e)
+        *e++ = 0;
+      char fam[16], name[40];
+      while (*l == ' ' || *l == '\t')
+        l++;
+      if (sscanf (l, "table %15s %39[A-Za-z0-9_-]", fam, name) == 2 && only (fam, "abcdefghijklmnopqrstuvwxyz46")
+          && strcmp (name, "rol"))
+        {
+          size_t n = strlen (custom_tables);
+          char t[80];
+          snprintf (t, sizeof t, "%s %s\n", fam, name);
+          if (!strstr (custom_tables, t) && n + strlen (t) < sizeof custom_tables)
+            strcat (custom_tables, t);
+        }
+    }
+}
+
+static void
+custom_tables_drop (char *t, size_t n)
+{
+  size_t l = strlen (t);
+  char b[512];
+  snprintf (b, sizeof b, "%s", custom_tables);
+  for (char *x = strtok (b, "\n"); x; x = strtok (NULL, "\n"))
+    l += snprintf (t + l, l < n ? n - l : 0, "table %s\ndelete table %s\n", x, x);
+  custom_tables[0] = 0;
+}
+
+/* run a program, its output (the first of it) to OUT; its exit status */
+static int
+run (char *const argv[], char *out, size_t n)
+{
+  int pp[2];
+  if (pipe2 (pp, O_CLOEXEC))
+    return -1;
+  pid_t p = fork ();
+  if (p == 0)
+    {
+      dup2 (pp[1], 1);
+      dup2 (pp[1], 2);
+      int nul = open ("/dev/null", O_RDONLY);
+      dup2 (nul, 0);
+      execv (argv[0], argv);
+      _exit (127);
+    }
+  close (pp[1]);
+  size_t l = 0;
+  ssize_t r;
+  char junk[256];
+  while ((r = read (pp[0], l + 1 < n ? out + l : junk,
+                    l + 1 < n ? n - 1 - l : sizeof junk)) > 0)
+    if (l + 1 < n)
+      l += r;
+  close (pp[0]);
+  out[l] = 0;
+  int st = 0;
+  if (p < 0 || waitpid (p, &st, 0) < 0)
+    return -1;
+  return WIFEXITED (st) ? WEXITSTATUS (st) : 128;
+}
+
+static char fw_message[200], fw_state[16] = "off";
+
+/* nft's complaint, in one line: "LEAF line N: what" (from the first
+   "FILE:LINE:COLS: Error: what" line) */
+static void
+nft_error (const char *out, const char *leaf, char *e, size_t n)
+{
+  const char *l = out, *er = NULL;
+  for (const char *p = out; *p; p = strchr (p, '\n') ? strchr (p, '\n') + 1 : p + strlen (p))
+    if ((er = strstr (p, "Error: ")) && (!strchr (p, '\n') || er < strchr (p, '\n')))
+      {
+        l = p;
+        break;
+      }
+    else
+      er = NULL;
+  if (!er)
+    {
+      snprintf (e, n, "%.*s", (int) strcspn (out, "\n"), out);
+      return;
+    }
+  er += 7;
+  int len = (int) strcspn (er, "\n");
+  const char *c = strchr (l, ':');
+  int line = c && c < er ? atoi (c + 1) : 0;
+  size_t ll = strlen (leaf);
+  if (line && c - l >= (long) ll && !strncmp (c - ll, leaf, ll))
+    snprintf (e, n, "%s line %d: %.*s", leaf, line, len, er);
+  else
+    snprintf (e, n, "%.*s", len, er);
+}
+
+static void
+fwstatus_write (void)
+{
+  char s[512];
+  snprintf (s, sizeof s, "state=%s\nkillswitch=%s\nmessage=%s\ntime=%ld\n", fw_state,
+            vc.enabled && vc.killswitch ? (vpn.connected ? "on" : "blocking") : "off",
+            fw_message, (long) time (NULL));
+  put_file ("fwstatus", s);
+}
+
+static void
+firewall_apply (void)
+{
+  static char t[16384];
+  char out[400], p[300], cp[300];
+  int inet = access ("/proc/sys/net/ipv6", F_OK) == 0 || getenv ("ROL_NETD_INET"), nbad;
+  path (cp, sizeof cp, "firewall.nft");
+  struct stat st;
+  int custom = fw.enabled && fw.advanced && lstat (cp, &st) == 0
+               && S_ISREG (st.st_mode) && st.st_size > 0;
+  ruleset (t, sizeof t, inet, custom, &nbad);
+  if (custom)
+    custom_tables_note (cp);
+  else
+    custom_tables_drop (t, sizeof t);
+  snprintf (p, sizeof p, "%s/rules.nft", vpn_run);
+  mkdir (vpn_run, 0700);
+  int f = open (p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  if (f >= 0)
+    {
+      if (write (f, t, strlen (t)) < 0) { }
+      close (f);
+    }
+  int on = fw.enabled || (vc.enabled && vc.killswitch);
+  static int made;                /* the table "rol" may be there */
+  if (!on && !made && !custom_tables[0])
+    {
+      strcpy (fw_state, "off");
+      strcpy (fw_message, "Off");
+      fwstatus_write ();
+      return;
+    }
+  if (access (nft_bin, X_OK))
+    {
+      strcpy (fw_state, on ? "error" : "off");
+      snprintf (fw_message, sizeof fw_message, on ? "nftables isn't installed (Updates installs it)" : "");
+      fwstatus_write ();
+      return;
+    }
+  char *argv[] = { (char *) nft_bin, "-f", p, NULL };
+  int r = run (argv, out, sizeof out);
+  if (r && custom)
+    {
+      /* the user's own rules wouldn't go in: the rest without them */
+      char first[160];
+      nft_error (out, "firewall.nft", first, sizeof first);
+      ruleset (t, sizeof t, inet, 0, &nbad);
+      custom_tables_drop (t, sizeof t);
+      f = open (p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+      if (f >= 0)
+        {
+          if (write (f, t, strlen (t)) < 0) { }
+          close (f);
+        }
+      r = run (argv, out, sizeof out);
+      if (!r)
+        {
+          made = 1;
+          strcpy (fw_state, "on");
+          snprintf (fw_message, sizeof fw_message, "firewall.nft has an error, so it isn't used: %.140s", first);
+          netlog ("firewall: firewall.nft not used: %s", first);
+          fwstatus_write ();
+          return;
+        }
+    }
+  if (r)
+    {
+      char e[160];
+      nft_error (out, "rules.nft", e, sizeof e);
+      snprintf (out, sizeof out, "%s", e);
+      strcpy (fw_state, "error");
+      if (strstr (out, "not supported") || strstr (out, "No such file or directory"))
+        snprintf (fw_message, sizeof fw_message, "This Linux kernel has no nftables: update it (Updates)");
+      else
+        snprintf (fw_message, sizeof fw_message, "nft: %.150s", out);
+      netlog ("firewall: nft failed (%d): %s", r, out);
+    }
+  else
+    {
+      made = on;
+      strcpy (fw_state, on ? "on" : "off");
+      if (!fw.enabled && on)
+        snprintf (fw_message, sizeof fw_message, "Off (the VPN's kill switch is on)");
+      else if (!fw.enabled)
+        snprintf (fw_message, sizeof fw_message, "Off");
+      else
+        snprintf (fw_message, sizeof fw_message, "On: incoming %s, outgoing %s%s%s",
+                  fw.in_block ? "blocked unless allowed" : "allowed",
+                  fw.out_block ? "only as allowed" : "allowed",
+                  nbad ? " (rules not understood: " : "", nbad ? "some)" : "");
+      netlog ("firewall: %s%s", fw_message,
+              vc.enabled && vc.killswitch ? "; VPN kill switch" : "");
+    }
+  fwstatus_write ();
+}
+
+/* --- OpenVPN --- */
+
+static void
+vpnstatus_write (void)
+{
+  char s[1024], d[64] = "", a[INET_ADDRSTRLEN];
+  for (int i = 0; i < vdns.ndns; i++)
+    {
+      inet_ntop (AF_INET, &vdns.dns[i], a, sizeof a);
+      size_t l = strlen (d);
+      snprintf (d + l, sizeof d - l, "%s%s", i ? " " : "", a);
+    }
+  snprintf (s, sizeof s, "state=%s\nprofile=%s\nserver=%s\naddress=%s\ndns=%s\nmessage=%s\ntime=%ld\n",
+            vpn.state, vc.profile, vpn.connected ? vpn.server : "",
+            vpn.connected ? vpn.address : "", vpn.connected ? d : "", vpn.message,
+            (long) time (NULL));
+  put_file ("vpnstatus", s);
+}
+
+/* the profile without what would run programs, load plug-ins or write
+   files, and without what this sets itself */
+static int
+profile_copy (const char *src, const char *dst, int *wants_auth)
+{
+  static const char *drop[] = {
+    "up", "down", "route-up", "route-pre-down", "ipchange", "tls-verify",
+    "learn-address", "client-connect", "client-disconnect", "auth-user-pass-verify",
+    "plugin", "script-security", "management", "management-client-user",
+    "management-client-group", "management-hold", "management-query-passwords",
+    "log", "log-append", "status", "writepid", "daemon", "cd", "chroot", "user",
+    "group", "config", "auth-user-pass", "mark", "tmp-dir", "iproute", "syslog",
+    "dev-node", "askpass", "echo", "setenv", "setenv-safe", "machine-readable-output",
+    "verb", "mute", "auth-nocache", "ifconfig-noexec", "route-noexec",
+    "tls-export-cert", "dhcp-release", "service", "pull-filter", NULL
+  };
+  int in = open (src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (in < 0)
+    return -1;
+  struct stat st;
+  if (fstat (in, &st) || !S_ISREG (st.st_mode) || st.st_size > 256 * 1024)
+    {
+      close (in);
+      errno = EINVAL;
+      return -1;
+    }
+  char *b = malloc (st.st_size + 1);
+  ssize_t n = b ? read (in, b, st.st_size) : -1;
+  close (in);
+  if (n < 0)
+    {
+      free (b);
+      return -1;
+    }
+  b[n] = 0;
+  FILE *o = fopen (dst, "we");
+  if (!o)
+    {
+      free (b);
+      return -1;
+    }
+  fchmod (fileno (o), 0600);
+  char block[40] = "";
+  *wants_auth = 0;
+  for (char *l = b, *e; l && *l; l = e)
+    {
+      e = strchr (l, '\n');
+      if (e)
+        *e++ = 0;
+      size_t ll = strlen (l);
+      if (ll && l[ll - 1] == '\r')
+        l[--ll] = 0;
+      char *s = l;
+      while (*s == ' ' || *s == '\t')
+        s++;
+      if (block[0])
+        {
+          /* inline keys and certificates go as they are */
+          char end[48];
+          snprintf (end, sizeof end, "</%s>", block);
+          if (!strncmp (s, end, strlen (end)))
+            {
+              if (strcmp (block, "auth-user-pass"))
+                fprintf (o, "%s\n", s);
+              block[0] = 0;
+            }
+          else if (strcmp (block, "auth-user-pass"))
+            fprintf (o, "%s\n", l);
+          continue;
+        }
+      if (*s == '<' && s[1] != '/')
+        {
+          char *gt = strchr (s, '>');
+          if (gt && gt - s - 1 < (int) sizeof block)
+            {
+              snprintf (block, sizeof block, "%.*s", (int) (gt - s - 1), s + 1);
+              if (!strcmp (block, "connection"))
+                block[0] = 0;       /* its lines are directives: filtered */
+              else if (!strcmp (block, "auth-user-pass"))
+                {
+                  *wants_auth = 1;
+                  continue;
+                }
+              fprintf (o, "%s\n", s);
+              continue;
+            }
+        }
+      if (!*s || *s == '#' || *s == ';' || *s == '<')
+        {
+          fprintf (o, "%s\n", s);
+          continue;
+        }
+      char word[48];
+      int wl = 0;
+      while (s[wl] && s[wl] != ' ' && s[wl] != '\t' && wl < 47)
+        word[wl] = s[wl], wl++;
+      word[wl] = 0;
+      int bad = 0;
+      for (int i = 0; drop[i]; i++)
+        if (!strcmp (word, drop[i]))
+          bad = 1;
+      if (!strcmp (word, "auth-user-pass"))
+        *wants_auth = 1;
+      if (!bad)
+        fprintf (o, "%s\n", s);
+    }
+  free (b);
+  int bad = ferror (o);
+  if (fclose (o) || bad)
+    return -1;
+  return 0;
+}
+
+static void
+vpn_state (const char *st, const char *fmt, ...)
+{
+  snprintf (vpn.state, sizeof vpn.state, "%s", st);
+  va_list a;
+  va_start (a, fmt);
+  vsnprintf (vpn.message, sizeof vpn.message, fmt, a);
+  va_end (a);
+}
+
+static void
+vpn_set_connected (int c)
+{
+  if (vpn.connected == c)
+    return;
+  vpn.connected = c;
+  vdns.connected = c;
+  if (!c)
+    {
+      vdns.ndns = 0;
+      vpn.address[0] = 0;
+    }
+  write_resolv ();
+  firewall_apply ();
+}
+
+static void
+vpn_forget (void)
+{
+  char p[300];
+  snprintf (p, sizeof p, "%s/auth", vpn_run);
+  unlink (p);
+}
+
+static void
+vpn_stop (void)
+{
+  if (vpn.pid > 0)
+    {
+      kill (vpn.pid, SIGTERM);
+      for (int i = 0; i < 40; i++)
+        {
+          if (waitpid (vpn.pid, NULL, WNOHANG) == vpn.pid)
+            {
+              vpn.pid = 0;
+              break;
+            }
+          usleep (100000);
+        }
+      if (vpn.pid > 0)
+        {
+          kill (vpn.pid, SIGKILL);
+          waitpid (vpn.pid, NULL, 0);
+        }
+      vpn.pid = 0;
+      netlog ("VPN: stopped");
+    }
+  vpn_forget ();
+  vpn_set_connected (0);
+}
+
+static void
+vpn_start (void)
+{
+  char prof[300], conf_p[300], auth[300], logp[300];
+  int wants_auth;
+  vpn.authfail = vpn.failed = 0;
+  if (!vc.profile[0] || strchr (vc.profile, '/') || vc.profile[0] == '.')
+    {
+      vpn_state ("failed", "Choose a VPN profile (drop an .ovpn file on the window)");
+      vpn.failed = 1;
+      return;
+    }
+  if (access (ovpn_bin, X_OK))
+    {
+      vpn_state ("failed", "OpenVPN isn't installed (Updates installs it)");
+      vpn.failed = 1;
+      return;
+    }
+  mkdir (vpn_run, 0700);
+  path (prof, sizeof prof, "vpnprofiles/");
+  strncat (prof, vc.profile, sizeof prof - strlen (prof) - 1);
+  snprintf (conf_p, sizeof conf_p, "%s/profile.conf", vpn_run);
+  snprintf (auth, sizeof auth, "%s/auth", vpn_run);
+  snprintf (logp, sizeof logp, "%s/log", vpn_run);
+  if (profile_copy (prof, conf_p, &wants_auth))
+    {
+      vpn_state ("failed", "Can't read the profile %s: %s", vc.profile, strerror (errno));
+      vpn.failed = 1;
+      return;
+    }
+  if (wants_auth && (!vc.user[0] || !vc.password[0]))
+    {
+      vpn_state ("failed", "This VPN needs your service user name and password");
+      vpn.failed = 1;
+      return;
+    }
+  if (wants_auth)
+    {
+      int f = open (auth, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+      if (f < 0)
+        {
+          vpn_state ("failed", "Can't write %s", auth);
+          vpn.failed = 1;
+          return;
+        }
+      dprintf (f, "%s\n%s\n", vc.user, vc.password);
+      close (f);
+    }
+  char mark[16], profdir[300];
+  snprintf (mark, sizeof mark, "%d", FW_MARK);
+  path (profdir, sizeof profdir, "vpnprofiles");
+  char *argv[32];
+  int a = 0;
+  argv[a++] = (char *) ovpn_bin;
+  argv[a++] = "--cd"; argv[a++] = profdir;
+  argv[a++] = "--config"; argv[a++] = conf_p;
+  if (wants_auth)
+    {
+      argv[a++] = "--auth-user-pass"; argv[a++] = auth;
+    }
+  argv[a++] = "--script-security"; argv[a++] = "1";
+  argv[a++] = "--mark"; argv[a++] = mark;
+  argv[a++] = "--log"; argv[a++] = logp;
+  argv[a++] = "--verb"; argv[a++] = "3";
+  argv[a++] = "--auth-retry"; argv[a++] = "none";
+  argv[a] = NULL;
+  pid_t p = fork ();
+  if (p == 0)
+    {
+      int nul = open ("/dev/null", O_RDWR);
+      dup2 (nul, 0);
+      dup2 (nul, 1);
+      dup2 (nul, 2);
+      setsid ();
+      execv (argv[0], argv);
+      _exit (127);
+    }
+  if (p < 0)
+    {
+      vpn_state ("failed", "Can't start OpenVPN: %s", strerror (errno));
+      return;
+    }
+  vpn.pid = p;
+  vpn.logpos = 0;
+  vpn.started = now ();
+  vpn.server[0] = 0;
+  vpn_state ("connecting", "Connecting to %s...", vc.profile);
+  netlog ("VPN: OpenVPN started (%s)", vc.profile);
+}
+
+/* what OpenVPN has said since last time */
+static void
+vpn_log (void)
+{
+  char p[300];
+  snprintf (p, sizeof p, "%s/log", vpn_run);
+  int f = open (p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (f < 0)
+    return;
+  struct stat st;
+  if (fstat (f, &st) || st.st_size < vpn.logpos)
+    vpn.logpos = 0;
+  if (st.st_size == vpn.logpos)
+    {
+      close (f);
+      return;
+    }
+  static char b[16384];
+  lseek (f, vpn.logpos, SEEK_SET);
+  ssize_t n = read (f, b, sizeof b - 1);
+  close (f);
+  if (n <= 0)
+    return;
+  b[n] = 0;
+  /* whole lines only */
+  char *end = strrchr (b, '\n');
+  if (!end)
+    return;
+  end[1] = 0;
+  vpn.logpos += end + 1 - b;
+  for (char *l = strtok (b, "\n"); l; l = strtok (NULL, "\n"))
+    {
+      char *m;
+      if (strstr (l, "Initialization Sequence Completed"))
+        {
+          vpn_state ("connected", "Connected%s%s", vpn.server[0] ? " to " : "", vpn.server);
+          netlog ("VPN: connected to %s (%s)", vpn.server, vpn.address);
+          vpn_set_connected (1);
+        }
+      else if (strstr (l, "AUTH_FAILED"))
+        {
+          vpn.authfail = 1;
+          vpn_state ("failed", "The VPN server refused the user name or password "
+                     "(NordVPN: the service credentials, not your account's)");
+        }
+      else if ((m = strstr (l, "Peer Connection Initiated with ")))
+        {
+          m += strlen ("Peer Connection Initiated with ");
+          if (!strncmp (m, "[AF_INET]", 9))
+            m += 9;
+          else if (!strncmp (m, "[AF_INET6]", 10))
+            m += 10;
+          snprintf (vpn.server, sizeof vpn.server, "%.*s", (int) strcspn (m, " \r"), m);
+        }
+      else if ((m = strstr (l, "PUSH: Received control message: '")))
+        {
+          vdns.ndns = 0;
+          for (char *d = m; (d = strstr (d, "dhcp-option DNS ")); )
+            {
+              d += 16;
+              char ip[20];
+              snprintf (ip, sizeof ip, "%.*s", (int) strcspn (d, ",'"), d);
+              if (vdns.ndns < 3 && !parse_ip (ip, &vdns.dns[vdns.ndns]))
+                vdns.ndns++;
+            }
+          char *ic = strstr (m, ",ifconfig ");
+          if (ic)
+            {
+              ic += 10;
+              snprintf (vpn.address, sizeof vpn.address, "%.*s", (int) strcspn (ic, " ,'"), ic);
+            }
+        }
+      else if (strstr (l, "Restart pause") || strstr (l, "SIGUSR1[soft") || strstr (l, "SIGHUP"))
+        {
+          if (vpn.connected)
+            netlog ("VPN: connection lost, reconnecting");
+          if (!vpn.authfail)
+            vpn_state ("connecting", "Reconnecting...");
+          vpn_set_connected (0);
+        }
+      else if ((m = strstr (l, "Options error: ")) || (m = strstr (l, "RESOLVE: Cannot resolve host address: "))
+               || (m = strstr (l, "Cannot open TUN/TAP dev ")))
+        {
+          vpn_state (vpn.connected ? "connected" : vpn.state, "%.150s", m);
+          netlog ("VPN: %s", m);
+        }
+    }
+}
+
+static void
+vpn_tick (int have_net)
+{
+  static struct vpnconf last;
+  if (vpn.pid > 0)
+    vpn_log ();
+  if (!vc.enabled)
+    {
+      if (vpn.pid > 0)
+        vpn_stop ();
+      vpn_state ("off", "%s", "");
+      return;
+    }
+  if (memcmp (&last, &vc, sizeof vc))
+    {
+      /* settings changed: start again */
+      last = vc;
+      if (vpn.pid > 0)
+        vpn_stop ();
+      vpn.failed = vpn.authfail = 0;
+      vpn.restart_at = 0;
+    }
+  if (vpn.pid > 0 || vpn.failed || vpn.authfail)
+    return;
+  if (!have_net)
+    {
+      vpn_state ("waiting", "Waiting for the network");
+      return;
+    }
+  if (now () >= vpn.restart_at)
+    vpn_start ();
+}
+
+/* OpenVPN went */
+static void
+vpn_exited (int ws)
+{
+  vpn.pid = 0;
+  vpn_forget ();
+  vpn_log ();
+  vpn_set_connected (0);
+  netlog ("VPN: OpenVPN stopped (%d)", WIFEXITED (ws) ? WEXITSTATUS (ws) : 128 + WTERMSIG (ws));
+  if (vpn.authfail)
+    return;
+  if (WIFEXITED (ws) && WEXITSTATUS (ws) == 127)
+    {
+      vpn.failed = 1;
+      vpn_state ("failed", "Can't run %s", ovpn_bin);
+      return;
+    }
+  if (!strcmp (vpn.state, "connecting") && now () - vpn.started < 5 && vpn.message[0] != 'O'
+      && strncmp (vpn.message, "RESOLVE", 7) && strncmp (vpn.message, "Cannot", 6))
+    vpn_state ("failed", "OpenVPN stopped at once: see /run/rol-vpn/log");
+  else if (strcmp (vpn.state, "failed"))
+    vpn_state ("connecting", "%s", vpn.message[0] ? vpn.message : "Reconnecting...");
+  /* again in 15 seconds (it may be the profile; the network may be back) */
+  vpn.restart_at = now () + 15;
+  if (!strcmp (vpn.state, "failed"))
+    vpn.restart_at = now () + 60;
+}
+
+/* the settings changed? (each second) */
+static void
+fwvpn_tick (int have_net)
+{
+  char p[300];
+  struct stat st;
+  path (p, sizeof p, "firewall");
+  time_t a = stat (p, &st) == 0 ? st.st_mtime : 0;
+  path (p, sizeof p, "vpn");
+  time_t b = stat (p, &st) == 0 ? st.st_mtime : 0;
+  path (p, sizeof p, "firewall.nft");
+  time_t c = stat (p, &st) == 0 ? st.st_mtime : 0;
+  int apply = 0;
+  if (a != fw_mtime || c != nft_mtime)
+    {
+      fw_mtime = a;
+      nft_mtime = c;
+      fw_read (&fw);
+      apply = 1;
+    }
+  if (b != vpn_mtime)
+    {
+      struct vpnconf old = vc;
+      vpn_mtime = b;
+      vpn_read (&vc);
+      if (old.enabled != vc.enabled || old.killswitch != vc.killswitch || old.lan != vc.lan)
+        apply = 1;
+    }
+  if (apply)
+    firewall_apply ();
+  vpn_tick (have_net);
+}
+
 static void
 wifi_stop (void)
 {
@@ -1120,9 +2234,15 @@ int
 main (int argc, char **argv)
 {
   int opt;
-  while ((opt = getopt (argc, argv, "d:w:r:")) != -1)
+  while ((opt = getopt (argc, argv, "d:w:r:n:o:R:")) != -1)
     if (opt == 'd')
       dir = optarg;
+    else if (opt == 'n')
+      nft_bin = optarg;
+    else if (opt == 'o')
+      ovpn_bin = optarg;
+    else if (opt == 'R')
+      vpn_run = optarg;
     else if (opt == 'w')
       wpa_bin = optarg;
     else if (opt == 'r')
@@ -1154,6 +2274,8 @@ main (int argc, char **argv)
             netlog ("wpa_supplicant stopped (%d)",
                     WIFEXITED (ws) ? WEXITSTATUS (ws) : 128 + WTERMSIG (ws));
           }
+        else if (w == vpn.pid)
+          vpn_exited (ws);
       struct stat st;
       time_t mt = stat (cfgp, &st) == 0 ? st.st_mtime : 0;
       int changed = 0;
@@ -1292,6 +2414,24 @@ main (int argc, char **argv)
                 put_file ("scan", wifi[0] ? "# Wi-Fi isn't ready (try again)\n"
                                           : "# No Wi-Fi interface\n");
             }
+          else if (!strncmp (req, "fwdump", 6))
+            {
+              /* the rules as the kernel has them, for a look */
+              static char out[16384];
+              char *argv[] = { (char *) nft_bin, "list", "ruleset", NULL };
+              if (run (argv, out, sizeof out) < 0)
+                snprintf (out, sizeof out, "# can't run %s\n", nft_bin);
+              /* tabs as two spaces (Edit shows a tab as [09]) */
+              static char t[24576];
+              size_t j = 0;
+              for (const char *c = out; *c && j < sizeof t - 3; c++)
+                if (*c == '\t')
+                  t[j++] = ' ', t[j++] = ' ';
+                else
+                  t[j++] = *c;
+              t[j] = 0;
+              put_file ("fwrules", t);
+            }
           last_status = 0;
         }
       if (wpa.scanning && now () - wpa.scan_asked > 4)
@@ -1302,8 +2442,11 @@ main (int argc, char **argv)
 
       if (dh.state != D_IDLE)
         dhcp_tick (conf.hostname);
+      fwvpn_tick (cur.ip != 0);
       if (now () - last_status >= 2)
         {
+          vpnstatus_write ();
+          fwstatus_write ();
           altname_move (want_ifn);   /* (an adapter unplugged and back keeps it) */
           status_write (all, !want_ifn[0] ? "" : wireless ? "wifi" : "wired");
           last_status = now ();

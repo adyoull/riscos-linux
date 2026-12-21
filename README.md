@@ -120,7 +120,8 @@ The licence texts are in `licences/` and on each image's FAT partition.
   - **Generic and Dev Kit:** check out mainline v7.2, apply `kernel/generic-7.2/*.patch`, copy the config, then
     `make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image`.
   - **Raspberry Pi:** raspberrypi/linux at the commit in `kernel/pi-6.6/BASE`, with `kernel/pi-6.6/config`.
-  - **Firmware:** `CONFIG_EXTRA_FIRMWARE_DIR` points at `firmware/`: put the Wi-Fi firmware listed in the config there.
+  - **Firmware:** `CONFIG_EXTRA_FIRMWARE_DIR` points at `firmware/`: put the Wi-Fi firmware listed in the config there
+    (`images/kernel-firmware.py` copies it out of a released kernel, byte for byte).
   - **Modules:** add `modules` to the make targets (for 7.2 also `LOCALVERSION=`, or the release gains
     `-dirty`), then `make ... INSTALL_MOD_PATH=<dir> INSTALL_MOD_STRIP=1 modules_install`; the kernel packages
     carry `<dir>/lib/modules/<release>` as `/usr/lib/modules/<release>`. The configs were made from the ones

@@ -1,0 +1,8 @@
+| LinuxFW: Configure's plug-in for the firewall of RISC OS on Linux
+| (rol-netd, the Linux side, reads <LinuxNet$Path>firewall and
+| firewall.nft and writes <LinuxNet$Path>fwstatus; LinuxNet$Path is
+| IXFS:$.riscos.net. if unset)
+Set LinuxFW$Dir <Obey$Dir>
+IconSprites <LinuxFW$Dir>.!Sprites
+WimpSlot -min 128k -max 128k
+BASIC -quit <LinuxFW$Dir>.!RunImage %*0

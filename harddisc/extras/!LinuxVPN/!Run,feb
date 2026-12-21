@@ -1,0 +1,8 @@
+| LinuxVPN: Configure's plug-in for the VPN of RISC OS on Linux
+| (rol-netd, the Linux side, reads <LinuxNet$Path>vpn and the OpenVPN
+| profiles in <LinuxNet$Path>vpnprofiles, and writes
+| <LinuxNet$Path>vpnstatus; LinuxNet$Path is IXFS:$.riscos.net. if unset)
+Set LinuxVPN$Dir <Obey$Dir>
+IconSprites <LinuxVPN$Dir>.!Sprites
+WimpSlot -min 128k -max 128k
+BASIC -quit <LinuxVPN$Dir>.!RunImage %*0

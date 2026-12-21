@@ -1,0 +1,73 @@
+Linux firewall 1.00
+===================
+
+RISC OS on Linux's firewall, from Configure.
+
+RISC OS on Linux uses Linux's network, so Linux's firewall (nftables)
+guards it. This plug-in tells rol-netd, the Linux side of the network,
+what to let in and out; rol-netd makes the rules (the nftables table
+"rol") and replaces them whenever the settings change.
+
+Firewall
+  Turn the firewall on   Nothing is blocked while it's off.
+  Coming in   Block unless let in below: only replies to RISC OS's own
+              connections come in, and the services ticked under Let in:
+                File sharing (ShareFS)    UDP 32768-32772 (Freeway, AUN)
+                Windows sharing (LanMan)  TCP 139, 445; UDP 137, 138
+                                          (LanManFS finds servers by name
+                                          with these)
+                Web server                TCP 80, 443
+                Remote desktop (VNC)      TCP 5900, 5901
+                SSH                       TCP 22
+                FTP server                TCP 21
+              Let everything in: nothing is blocked coming in.
+  Going out   Let everything out, or Only what's let out below:
+                Web                       TCP 80, 443, 8080; UDP 443
+                Email                     TCP 25, 110, 143, 465, 587, 993, 995
+                News                      TCP 119, 563
+                FTP                       TCP 20, 21
+                File sharing (ShareFS)    UDP 32768-32772
+                Windows sharing (LanMan)  TCP 139, 445; UDP 137, 138
+                Time (NTP)                UDP 123
+              Name servers (DNS) and DHCP always go, and so does Linux's
+              own traffic (Updates, the clock, the VPN): this is about
+              RISC OS.
+  Also        Answer pings; Trust the local network (anything to and from
+              10.x, 172.16-31.x, 192.168.x and link-local addresses);
+              Log what's blocked (to Linux's kernel log, a few a minute).
+
+Advanced
+  Use these rules too: the rules in the table are checked before the
+  settings above, in order. Each is:
+    Way       In or Out (click to change)
+    Action    Allow or Block
+    Protocol  TCP, UDP or Any (SELECT: the next, ADJUST: the one before)
+    Ports     blank for any, or ports and ranges: 80,443,6000-6010
+    Address   blank for any, or an address or network: 192.168.1.20,
+              192.168.1.0/24 (where it comes from, for In; where it goes,
+              for Out)
+  A row with no ports and no address isn't used.
+
+  Edit nftables rules... opens the Linux file /riscos/net/firewall.nft
+  (made with an example the first time): nftables' own rules, for anything
+  the table can't say, used while "Use these rules too" is on. If it has a
+  mistake, Status says where, and the rest of the firewall still works.
+
+Rules in use... shows the rules Linux is using (nftables' own words,
+from "nft list ruleset"; the Linux file /riscos/net/fwrules): the table
+"rol" holds the settings above, and "killswitch" the VPN's.
+
+Status shows what the firewall is doing, and whether the Linux VPN's kill
+switch is on (it blocks everything that isn't going through the VPN; see
+the Linux VPN plug-in).
+
+Set (or Return) saves the settings and closes the window; Set with ADJUST
+saves them and leaves it open. Cancel closes it; Cancel with ADJUST puts
+back the settings saved. The settings take effect at once, and are kept
+in the Linux file /riscos/net/firewall.
+
+It needs Debian's nftables (installed with riscos-support) and a kernel
+with nftables (riscos-kernel-generic 7.2.0-11, riscos-kernel-wdk2023
+7.2.0-8, riscos-kernel-pi 6.6.78-20 and later).
+
+Copyright (c) 2026 Andrew Youll. MIT licence.

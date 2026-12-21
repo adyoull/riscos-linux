@@ -8,6 +8,84 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### A firewall and a VPN, from Configure (21 Dec 2026; riscos-support 1.0.0105-1, riscos-harddisc 1.0.0086-1, riscos-kernel-generic 7.2.0-11, riscos-kernel-wdk2023 7.2.0-8, riscos-kernel-pi 6.6.78-20)
+
+Chris asked for Configure plug-ins to manage Linux's firewall, coming in and
+going out (UFW or nftables), and a VPN (he uses NordVPN: it stops his 5G
+broadband being throttled, and adds to ROL's security). The owner chose
+OpenVPN for the VPN (NordVPN's .ovpn files with its service credentials), a
+simple firewall with an advanced option, and Debian's own nftables and
+openvpn.
+
+- **Kernels:** all three gain nftables (NF_TABLES with inet, IPv4 and IPv6
+  where the kernel has IPv6, ct, log, limit, reject, fib); the Pi's also
+  conntrack and TUN, which it lacked. Built in, as the rest of netfilter is.
+  LOCALVERSION -rol11 (generic), -rol8 (Dev Kit), -v8-rol20 (Pi); nothing
+  else in the configurations changes. The built-in firmware is cut out of
+  the released kernels (-rol10, -v8-rol19) byte for byte by
+  `images/kernel-firmware.py`, which reads the kernel's own table of it.
+- **rol-netd** (riscos-support) does both, from files RISC OS writes in
+  `/riscos/net`:
+  - `firewall`: the settings, made into the nftables table `rol` (inet, or
+    ip on a kernel without IPv6) and replaced whole whenever they change:
+    coming in, block unless let in (ShareFS, LanMan, web, VNC, SSH, FTP) or
+    let everything in; going out, let everything out or only what's let out
+    (web, email, news, FTP, ShareFS, LanMan, NTP; name servers, DHCP and
+    root's own traffic always go: it's about RISC OS, which runs as
+    "riscos"); pings, the local network, logging; and up to 16 rules of
+    the user's own (way, action, protocol, ports, address), checked first.
+    Only digits, address characters and fixed words reach nft. Advanced
+    users' own nftables file, `firewall.nft`, is included as it is; if it
+    has a mistake the rest still goes in, and the status says where.
+  - `vpn`: an OpenVPN profile from `vpnprofiles/` and the service user name
+    and password. OpenVPN (Debian's) runs as root with a copy of the profile
+    without the lines that would run programs or load plug-ins (up, down,
+    plugin, script-security and the like: RISC OS's user writes the
+    profiles), `--script-security 1`, `--auth-retry none`, its log in
+    `/run/rol-vpn/log`; the password goes in a file only root can read,
+    deleted when OpenVPN stops. Its log gives the state, the server, the
+    address and the pushed name servers, which then replace the network's
+    (`/etc/resolv.conf` and the status's `dns=`, so NetWatch gives them to
+    RISC OS's Resolver) while it's connected. Restarted 15 s after it stops
+    (60 s after a failure), not after a refused password.
+  - **The kill switch** is a second output chain (so the firewall's own
+    rules still apply): only OpenVPN's packets (marked 0x524f4c), the tunnel,
+    root's name look-ups and DHCP leave, and optionally the local network,
+    though not its name server unless the VPN gives none. In force while the
+    VPN is turned on, connected or not.
+  - `fwstatus`, `vpnstatus`; the request `fwdump` writes `nft list ruleset`
+    to `fwrules`.
+- **Linux firewall** and **Linux VPN** (`harddisc/extras/!LinuxFW`,
+  `!LinuxVPN`, riscos-harddisc): Configure plug-ins in BASIC, as Linux
+  network. The firewall's window has the simple settings, an advanced table
+  (six rules), "Edit nftables rules..." and "Rules in use...". The VPN's
+  takes an .ovpn file dragged to it (kept in `vpnprofiles`; Choose... picks
+  one), the user name and password, the kill switch and the local network.
+  Icons drawn by `mkfwvpn.py`.
+- **nftables and openvpn** (Debian's) are installed by Updates once, just
+  after riscos-support 1.0.0105-1 (its rol-info, as riscos-print is), with
+  `--no-install-recommends`: openvpn recommends easy-rsa, which recommends
+  a chain ending in pcscd, polkitd and elogind. Until then the plug-ins say
+  they aren't installed.
+- **Tested:**
+  - In network namespaces with OpenVPN client and server: every simple
+    setting, rules, firewall.nft (good, bad, turned off: its tables go), the
+    VPN connecting, its name servers, a refused password, the kill switch
+    with the server stopped and with OpenVPN killed (nothing of RISC OS's
+    user leaves; the local network as chosen), and a profile with
+    `script-security 2` and `up` (stripped: nothing ran). The inet ruleset
+    with every option checked by `nft -c`.
+  - Under QEMU (UTM-like, 7.2.0-rol11, RISC OS 5.31-47): both plug-ins from
+    Configure; a profile dragged in; connected to an OpenVPN server on the
+    host with its name servers shown; RISC OS's own TCP connections blocked
+    and let through as set (a rule blocking port 25; the kill switch without
+    the local network blocking the host). With the old kernel the firewall
+    says the kernel has no nftables, and the VPN still connects.
+  - The Pi kernel under QEMU as a Raspberry Pi 3: RISC OS on Linux started,
+    the firewall went in (table ip) and logged what it blocked; TUN is
+    there. Not tried on a Pi, the Dev Kit (its kernel is built only), or
+    with NordVPN's own servers.
+
 ### 2, 4 and 16 colour screen modes, and the classic screen sizes (21 Dec 2026; riscos-support 1.0.0104-1, riscos-harddisc 1.0.0085-1, with RISC OS 5.31-46)
 
 John (acorndave, Pinebook Pro): 6502Em's BBC emulation ran and made sound

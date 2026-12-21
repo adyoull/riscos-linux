@@ -1,0 +1,8 @@
+# Messages file for LinuxVPN
+_TaskName:Linux VPN
+_Purpose:A VPN for RISC OS on Linux (Linux's OpenVPN)
+_Author:Andrew Youll, 2026
+_Version:1.00 (21-Dec-26)
+_ConfigText:Linux VPN
+_ConfigHelp:Click SELECT to connect RISC OS on Linux through a VPN (an OpenVPN profile, such as NordVPN's), with a kill switch so nothing goes out except through it.
+_ConfigSprite:co_linuxvpn

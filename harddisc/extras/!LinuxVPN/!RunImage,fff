@@ -1,0 +1,486 @@
+REM >!RunImage
+REM LinuxVPN: Configure's plug-in for the VPN of RISC OS on Linux.
+REM It writes the settings for rol-netd (the Linux side, which runs
+REM OpenVPN) to <LinuxNet$Path>vpn, keeps the OpenVPN profiles (.ovpn
+REM files, such as NordVPN's) in <LinuxNet$Path>vpnprofiles, and shows
+REM what the VPN is doing from <LinuxNet$Path>vpnstatus.
+REM Copyright (c) 2026 Andrew Youll. MIT licence.
+ON ERROR ERROR EXT 0,REPORT$+" (line "+STR$ERL+")"
+DIM blk% 4096, ind% 16384, menu% 28+24*64, mtext% 64*48
+DIM ic%(40), shown$(40), st$(30), sv$(30), prof$(64)
+indp%=0 : task%=0 : win%=0 : quit%=FALSE : nst%=0 : lastt$="" : stale%=0
+nprof%=0 : hold%=0 : title$="Linux VPN" : profile$=""
+path$=FNvar("LinuxNet$Path")
+IF path$="" THEN path$="IXFS:$.riscos.net."
+pdir$=path$+"vpnprofiles"
+REM messages wanted (Quit always comes): DataLoad
+DIM msgs% 8 : msgs%!0=3 : msgs%!4=0
+SYS "Wimp_Initialise",380,&4B534154,title$,msgs% TO ,task%
+PROCwindow
+PROCload
+PROCshade
+PROCstatus
+PROCopen
+ON ERROR PROCerror
+REPEAT
+  SYS "OS_ReadMonotonicTime" TO t%
+  SYS "Wimp_PollIdle",&3830,blk%,t%+100 TO reason%
+  CASE reason% OF
+    WHEN 0 : PROCstatus
+    WHEN 2 : SYS "Wimp_OpenWindow",,blk%
+    WHEN 3 : quit%=TRUE
+    WHEN 6 : PROCclick(blk%!8,blk%!12,blk%!16)
+    WHEN 8 : PROCkey(blk%!24)
+    WHEN 9 : PROCmenu_choice(blk%!0)
+    WHEN 17,18
+      CASE blk%!16 OF
+        WHEN 0 : quit%=TRUE
+        WHEN 3 : PROCdataload
+      ENDCASE
+  ENDCASE
+UNTIL quit%
+SYS "Wimp_CloseDown",task%,&4B534154
+END
+
+DEF PROCerror
+LOCAL e%
+e%=blk%+3000
+!e%=0 : $(e%+4)=REPORT$+" (line "+STR$ERL+")"+CHR$0
+SYS "Wimp_ReportError",e%,%10011,title$ TO ,r%
+IF r%=2 THEN SYS "Wimp_CloseDown",task%,&4B534154 : END
+ENDPROC
+
+REM --- the window ------------------------------------------------------
+
+DEF FNstr(s$,len%)
+LOCAL p%
+p%=ind%+indp%
+IF len%<LEN(s$)+1 THEN len%=LEN(s$)+1
+$p%=s$
+indp%+=(len%+3) AND NOT 3
+=p%
+
+DEF FNicon(x0%,y0%,x1%,y1%,fl%,t$,v$,len%)
+LOCAL i%
+blk%!0=win% : blk%!4=x0% : blk%!8=y0% : blk%!12=x1% : blk%!16=y1%
+blk%!20=fl%
+IF len%<LEN(t$)+1 THEN len%=LEN(t$)+1
+blk%!24=FNstr(t$,len%)
+IF v$="" THEN blk%!28=-1 ELSE blk%!28=FNstr(v$,0)
+blk%!32=len%
+SYS "Wimp_CreateIcon",,blk% TO i%
+=i%
+
+REM a label, right-justified against X%
+DEF PROClabel(x0%,x1%,y%,t$)
+LOCAL i%
+i%=FNicon(x0%,y%-48,x1%,y%,&17000311,t$,"",0)
+ENDPROC
+
+DEF FNwritable(x0%,x1%,y%,len%,v$)
+IF v$="" THEN v$="Ktar;Pptr_write" ELSE v$+=";Ktar;Pptr_write"
+=FNicon(x0%,y%-52,x1%,y%,&0700F13D,"",v$,len%)
+
+DEF FNdisplay(x0%,x1%,y%)
+=FNicon(x0%,y%-52,x1%,y%,&1700013D,"","R2",120)
+
+DEF FNradio(x0%,x1%,y%,esg%,t$)
+=FNicon(x0%,y%-48,x1%,y%,&1700B113 OR (esg%<<16),t$,"Sradiooff,radioon",0)
+
+DEF FNbutton(x0%,x1%,y%,t$,def%)
+IF def% THEN =FNicon(x0%,y%-68,x1%,y%,&1700313D,t$,"R6,3",0)
+=FNicon(x0%,y%-60,x1%,y%-8,&1700313D,t$,"R5,3",0)
+
+REM a group box headed T$ from TOP% down (made first, so it's under the
+REM icons in it; PROCgroup_end sets its bottom)
+DEF FNgroup(top%,t$)
+LOCAL i%,j%
+i%=FNicon(16,top%-100,W%-16,top%,&1700011D,"","R4",0)
+j%=FNicon(48,top%-24,48+LEN(t$)*16+24,top%+24,&17000139,t$,"",0)
+=i%
+
+DEF PROCgroup_end(i%,top%,bot%)
+SYS "Wimp_ResizeIcon",win%,i%,16,bot%,W%-16,top%
+ENDPROC
+
+
+DEF FNoption(x0%,x1%,y%,t$)
+=FNicon(x0%,y%-48,x1%,y%,&17003113,t$,"Soptoff,opton",0)
+
+DEF PROCwindow
+LOCAL b%,y%,top%,L%,F%,R%
+W%=1200 : L%=24 : F%=280 : R%=W%-48
+b%=blk%+1024
+b%!0=0 : b%!4=0 : b%!8=W% : b%!12=1000
+b%!16=0 : b%!20=0 : b%!24=-1
+b%!28=&87000012
+b%?32=7 : b%?33=2 : b%?34=7 : b%?35=1 : b%?36=3 : b%?37=1 : b%?38=12 : b%?39=0
+b%!40=0 : b%!44=-1400 : b%!48=W% : b%!52=0
+b%!56=&13D : b%!60=0 : b%!64=1 : b%!68=0
+b%!72=FNstr(title$,0) : b%!76=-1 : b%!80=14
+b%!84=0
+SYS "Wimp_CreateWindow",,b% TO win%
+
+REM The VPN
+y%=-40 : top%=y%+16 : g%=FNgroup(top%,"VPN (OpenVPN)")
+y%-=40
+ic%(1)=FNoption(L%+16,R%,y%,"Connect through the VPN")
+y%-=60
+PROClabel(L%,F%-12,y%,"Server")
+ic%(2)=FNdisplay(F%,F%+440,y%)
+ic%(3)=FNbutton(F%+452,F%+632,y%+4,"Choose...",FALSE)
+ic%(8)=FNbutton(F%+642,R%,y%+4,"Profiles...",FALSE)
+y%-=52
+PROClabel(F%,R%,y%,"(drag an OpenVPN profile, an .ovpn file, here to add it)")
+y%-=60
+PROClabel(L%,F%-12,y%,"User name")
+ic%(4)=FNwritable(F%,R%,y%,100,"")
+y%-=64
+PROClabel(L%,F%-12,y%,"Password")
+ic%(5)=FNwritable(F%,R%,y%,100,"D*")
+y%-=52
+PROClabel(F%,R%,y%,"(NordVPN: the service credentials, not your email)")
+y%-=60
+ic%(6)=FNoption(L%+16,R%,y%,"Kill switch: nothing goes out except through the VPN")
+y%-=52
+ic%(7)=FNoption(L%+64,R%,y%,"but still reach the local network (printers, sharing)")
+y%-=72
+PROCgroup_end(g%,top%,y%)
+
+REM Status
+y%-=56 : top%=y%+16 : g%=FNgroup(top%,"Status")
+y%-=40
+PROClabel(L%,F%-12,y%,"VPN") : ic%(10)=FNdisplay(F%,R%,y%)
+y%-=60
+PROClabel(L%,F%-12,y%,"Server") : ic%(11)=FNdisplay(F%,R%,y%)
+y%-=60
+PROClabel(L%,F%-12,y%,"Address") : ic%(12)=FNdisplay(F%,F%+290,y%)
+PROClabel(F%+300,F%+470,y%,"DNS") : ic%(13)=FNdisplay(F%+482,R%,y%)
+y%-=60
+ic%(14)=FNdisplay(L%+16,R%,y%)
+y%-=72
+PROCgroup_end(g%,top%,y%)
+
+REM buttons
+y%-=24
+ic%(18)=FNbutton(W%-460,W%-260,y%,"Cancel",FALSE)
+ic%(19)=FNbutton(W%-240,W%-24,y%,"Set",TRUE)
+H%=-(y%-84)
+ext%=b%+2000
+ext%!0=0 : ext%!4=-H% : ext%!8=W% : ext%!12=0
+SYS "Wimp_SetExtent",win%,ext%
+ENDPROC
+
+DEF PROCopen
+LOCAL b%,sw%,sh%,x%,y%,a%,i%
+SYS "OS_ReadModeVariable",-1,11 TO ,,sw%
+SYS "OS_ReadModeVariable",-1,12 TO ,,sh%
+SYS "OS_ReadModeVariable",-1,4 TO ,,ex%
+SYS "OS_ReadModeVariable",-1,5 TO ,,ey%
+sw%=(sw%+1)<<ex% : sh%=(sh%+1)<<ey%
+x%=(sw%-W%)DIV2 : y%=(sh%+H%)DIV2
+IF y%>sh%-48 THEN y%=sh%-48
+REM Configure starts plug-ins with "-openat x y"
+SYS "OS_GetEnv" TO a$
+i%=INSTR(a$,"-openat ")
+IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
+b%=blk%
+b%!0=win% : b%!4=x% : b%!8=y%-H% : b%!12=x%+W% : b%!16=y%
+b%!20=0 : b%!24=0 : b%!28=-1
+SYS "Wimp_OpenWindow",,b%
+ENDPROC
+
+REM --- icons --------------------------------------------------------------
+
+DEF FNtext(i%)
+LOCAL p%,s$
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+p%=blk%!28
+WHILE ?p%>=32 : s$+=CHR$?p% : p%+=1 : ENDWHILE
+=s$
+
+DEF PROCsettext(i%,s$)
+LOCAL p%,n%
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+p%=blk%!28 : n%=blk%!36
+s$=LEFT$(s$,n%-1)
+$p%=s$ : p%?LEN(s$)=0
+blk%!0=win% : blk%!4=i% : blk%!8=0 : blk%!12=0
+SYS "Wimp_SetIconState",,blk%
+REM keep the caret in the field
+SYS "Wimp_GetCaretPosition",,blk%+64
+IF blk%!64=win% AND blk%!68=i% THEN SYS "Wimp_SetCaretPosition",win%,i%,-1,-1,-1,LEN(s$)
+ENDPROC
+
+DEF FNon(i%)
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+=(blk%!24 AND &200000)<>0
+
+DEF PROCflag(i%,bit%,on%)
+blk%!0=win% : blk%!4=i%
+IF on% THEN blk%!8=bit% ELSE blk%!8=0
+blk%!12=bit%
+SYS "Wimp_SetIconState",,blk%
+ENDPROC
+
+DEF PROCselect(i%,on%) : PROCflag(i%,&200000,on%) : ENDPROC
+DEF PROCfade(i%,on%) : PROCflag(i%,&400000,on%) : ENDPROC
+
+
+DEF FNvar(n$)
+LOCAL l%,b%
+b%=blk%+3500
+SYS "XOS_ReadVarVal",n$,b%,255,0,3 TO ,,l%
+IF l%<0 OR l%>255 THEN =""
+b%?l%=13
+=$b%
+
+
+DEF PROCshade
+PROCfade(ic%(7),NOT FNon(ic%(6)))
+ENDPROC
+
+REM --- the settings -------------------------------------------------------
+
+DEF PROCload
+LOCAL f%,l$,k$,v$,fl%,en%,ks%,lan%
+other$="" : en%=FALSE : ks%=TRUE : lan%=TRUE : profile$=""
+PROCsettext(ic%(4),"") : PROCsettext(ic%(5),"")
+f%=0 : SYS "XOS_Find",&4F,path$+"vpn" TO f% ;fl%
+IF fl% AND 1 THEN f%=0
+IF f% THEN
+  WHILE NOT EOF#f%
+    l$=GET$#f% : k$=LEFT$(l$,INSTR(l$+"=","=")-1) : v$=MID$(l$,LEN(k$)+2)
+    CASE k$ OF
+      WHEN "enabled" : en%=(v$="on")
+      WHEN "killswitch" : ks%=(v$="on")
+      WHEN "lan" : lan%=(v$="on")
+      WHEN "profile" : profile$=v$
+      WHEN "user" : PROCsettext(ic%(4),v$)
+      WHEN "password" : PROCsettext(ic%(5),v$)
+      OTHERWISE : IF l$<>"" AND LEN(other$)+LEN(l$)<250 THEN other$+=l$+CHR$10
+    ENDCASE
+  ENDWHILE
+  CLOSE#f%
+ENDIF
+PROCselect(ic%(1),en%) : PROCselect(ic%(6),ks%) : PROCselect(ic%(7),lan%)
+PROCshowprofile
+ENDPROC
+
+REM the profile's name as RISC OS shows it (Linux's dots are its /s)
+DEF PROCshowprofile
+LOCAL s$,i%
+s$=profile$
+FOR i%=1 TO LEN(s$) : IF MID$(s$,i%,1)="." THEN MID$(s$,i%,1)="/"
+NEXT
+profile$=s$
+IF s$="" THEN s$="(none: drag a profile here)"
+PROCsettext(ic%(2),s$)
+ENDPROC
+
+DEF FNonoff(i%)
+IF FNon(ic%(i%)) THEN ="on"
+="off"
+
+DEF PROCsave
+LOCAL f%
+IF FNon(ic%(1)) AND profile$="" THEN ERROR 1,"Choose the VPN's server first: drag its OpenVPN profile (.ovpn file) to this window"
+f%=OPENOUT(path$+"vpn")
+IF f%=0 THEN ERROR 1,"Can't write "+path$+"vpn"
+BPUT#f%,"enabled="+FNonoff(1)
+BPUT#f%,"profile="+profile$
+BPUT#f%,"user="+FNtext(ic%(4))
+BPUT#f%,"password="+FNtext(ic%(5))
+BPUT#f%,"killswitch="+FNonoff(6)
+BPUT#f%,"lan="+FNonoff(7)
+IF other$<>"" THEN BPUT#f%,other$;
+CLOSE#f%
+ENDPROC
+
+REM --- profiles -----------------------------------------------------------
+
+DEF PROCprofiles
+LOCAL o%,n%,b%,p%
+nprof%=0 : o%=0
+SYS "XOS_File",17,pdir$ TO o%
+IF o%<>2 THEN ENDPROC
+b%=blk%+2048 : o%=0
+REPEAT
+  SYS "XOS_GBPB",9,pdir$,b%,64,o%,1024,0 TO ,,,n%,o%
+  p%=b%
+  WHILE n%>0 AND nprof%<64
+    nprof%+=1 : prof$(nprof%)=FNz(p%)
+    p%+=LEN(prof$(nprof%))+1 : n%-=1
+  ENDWHILE
+UNTIL o%=-1 OR nprof%>=64
+ENDPROC
+
+DEF FNz(p%)
+LOCAL s$
+WHILE ?p% : s$+=CHR$?p% : p%+=1 : ENDWHILE
+=s$
+
+DEF PROCchoose
+LOCAL i%,w%,n%,p%,l$,x%,y%
+PROCprofiles
+IF nprof%=0 THEN PROCnote("No profiles yet: drag an OpenVPN profile (.ovpn file) to this window") : ENDPROC
+w%=0 : p%=mtext%
+$menu%="Servers"
+menu%?12=7 : menu%?13=2 : menu%?14=7 : menu%?15=0
+menu%!20=44 : menu%!24=0
+FOR i%=1 TO nprof%
+  l$=LEFT$(prof$(i%),46)
+  IF LEN(l$)>w% THEN w%=LEN(l$)
+  n%=menu%+28+24*(i%-1)
+  n%!0=0 : IF i%=nprof% THEN n%!0=&80
+  IF prof$(i%)=profile$ THEN n%!0=n%!0 OR 1
+  n%!4=-1 : n%!8=&07000121
+  $p%=l$ : p%?LEN(l$)=0
+  n%!12=p% : n%!16=-1 : n%!20=LEN(l$)+1
+  p%+=LEN(l$)+1
+NEXT
+menu%!16=w%*16+32
+blk%!0=win% : blk%!4=ic%(3)
+SYS "Wimp_GetIconState",,blk%
+blk%!100=win%
+SYS "Wimp_GetWindowState",,blk%+100
+x%=blk%!104-blk%!120+blk%!8 : y%=blk%!116-blk%!124+blk%!12
+SYS "Wimp_CreateMenu",,menu%,x%,y%
+ENDPROC
+
+DEF PROCmenu_choice(i%)
+IF i%<0 OR i%>=nprof% THEN ENDPROC
+profile$=prof$(i%+1) : PROCshowprofile
+PROCnote("Click Set to use "+profile$)
+ENDPROC
+
+REM a file dropped on the window: an OpenVPN profile, copied in
+DEF PROCdataload
+LOCAL src$,leaf$,i%,f%,t$,ok%,n%
+IF blk%!20<>win% THEN ENDPROC
+src$=FNz(blk%+44)
+i%=0 : WHILE INSTR(src$,".",i%+1) : i%=INSTR(src$,".",i%+1) : ENDWHILE
+leaf$=MID$(src$,i%+1)
+IF LEN(leaf$)>5 THEN IF FNlower(RIGHT$(leaf$,5))="/ovpn" THEN leaf$=LEFT$(leaf$,LEN(leaf$)-5)
+IF LEN(leaf$)>5 THEN IF FNlower(RIGHT$(leaf$,5))="/conf" THEN leaf$=LEFT$(leaf$,LEN(leaf$)-5)
+REM is it one? (a "remote" line)
+ok%=FALSE : f%=OPENIN(src$)
+IF f%=0 THEN ENDPROC
+n%=0
+WHILE NOT EOF#f% AND NOT ok% AND n%<400
+  t$=GET$#f% : n%+=1
+  IF LEFT$(t$,7)="remote " OR LEFT$(t$,7)="client" THEN ok%=TRUE
+ENDWHILE
+CLOSE#f%
+IF NOT ok% THEN PROCnote("That isn't an OpenVPN profile (it has no ""remote"" line)") : ENDPROC
+blk%!12=blk%!8 : blk%!16=4
+SYS "Wimp_SendMessage",17,blk%,blk%!4
+SYS "XOS_File",8,pdir$
+SYS "XOS_FSControl",26,src$,pdir$+"."+leaf$,&2 TO ;f%
+IF f% AND 1 THEN PROCnote("Couldn't copy it into "+pdir$) : ENDPROC
+SYS "XOS_File",18,pdir$+"."+leaf$,&FFF
+profile$=leaf$ : PROCshowprofile
+PROCnote("Added "+leaf$+": click Set to use it")
+ENDPROC
+
+DEF FNlower(s$)
+LOCAL i%,c%
+FOR i%=1 TO LEN(s$)
+  c%=ASC(MID$(s$,i%,1)) : IF c%>=65 AND c%<=90 THEN MID$(s$,i%,1)=CHR$(c%+32)
+NEXT
+=s$
+
+REM --- events -------------------------------------------------------------
+
+DEF PROCclick(b%,w%,i%)
+IF w%<>win% THEN ENDPROC
+CASE i% OF
+  WHEN ic%(1),ic%(6),ic%(7) : PROCselect(i%,NOT FNon(i%)) : PROCshade
+  WHEN ic%(3) : IF b% AND 5 THEN PROCchoose
+  WHEN ic%(8)
+    IF b% AND 5 THEN SYS "XOS_File",8,pdir$ : SYS "XOS_CLI","Filer_OpenDir "+pdir$
+  WHEN ic%(18)
+    IF b% AND 4 THEN quit%=TRUE
+    IF b% AND 1 THEN PROCload : PROCshade
+  WHEN ic%(19)
+    IF b% AND 5 THEN PROCsave : stale%=0 : PROCstatus
+    IF b% AND 4 THEN quit%=TRUE
+ENDCASE
+ENDPROC
+
+DEF PROCkey(k%)
+CASE k% OF
+  WHEN 13 : PROCsave : quit%=TRUE
+  WHEN 27 : quit%=TRUE
+  OTHERWISE : SYS "Wimp_ProcessKey",k%
+ENDCASE
+ENDPROC
+
+REM --- the status ---------------------------------------------------------
+
+DEF PROCnote(s$)
+PROCsettext(ic%(14),s$) : shown$(14)=s$
+SYS "OS_ReadMonotonicTime" TO hold%
+hold%+=600
+ENDPROC
+
+DEF PROCreadstatus(leaf$)
+LOCAL f%,l$,k$,fl%
+nst%=0 : f%=0
+SYS "XOS_Find",&4F,path$+leaf$ TO f% ;fl%
+IF fl% AND 1 THEN f%=0
+IF f%=0 THEN ENDPROC
+WHILE NOT EOF#f% AND nst%<30
+  l$=GET$#f% : k$=LEFT$(l$,INSTR(l$+"=","=")-1)
+  nst%+=1 : st$(nst%)=k$ : sv$(nst%)=MID$(l$,LEN(k$)+2)
+ENDWHILE
+CLOSE#f%
+ENDPROC
+
+DEF FNs(k$)
+LOCAL i%
+FOR i%=1 TO nst%
+  IF st$(i%)=k$ THEN =sv$(i%)
+NEXT
+=""
+
+DEF PROCshow(n%,s$)
+IF s$=shown$(n%) THEN ENDPROC
+shown$(n%)=s$
+PROCsettext(ic%(n%),s$)
+ENDPROC
+
+DEF PROCstatus
+LOCAL s$,t%
+PROCreadstatus("vpnstatus")
+SYS "OS_ReadMonotonicTime" TO t%
+IF nst%=0 THEN
+  PROCshow(10,"") : PROCshow(11,"") : PROCshow(12,"") : PROCshow(13,"")
+  IF t%-hold%>=0 THEN PROCshow(14,"No status from Linux ("+path$+"vpnstatus): is rol-netd running?")
+  ENDPROC
+ENDIF
+IF FNs("time")=lastt$ THEN stale%+=1 ELSE stale%=0 : lastt$=FNs("time")
+CASE FNs("state") OF
+  WHEN "connected" : s$="Connected"
+  WHEN "connecting" : s$="Connecting..."
+  WHEN "waiting" : s$="Waiting for the network"
+  WHEN "failed" : s$="Not connected"
+  OTHERWISE : s$="Off"
+ENDCASE
+IF FNs("state")<>"off" AND FNs("profile")<>"" THEN s$+=" ("+FNs("profile")+")"
+PROCshow(10,s$)
+PROCshow(11,FNs("server"))
+PROCshow(12,FNs("address"))
+PROCshow(13,FNs("dns"))
+s$=FNs("message")
+IF stale%>=10 THEN s$="rol-netd isn't updating the status (is it running? does it know the VPN?)"
+REM the kill switch is the firewall's: say if it can't be made
+IF FNs("state")<>"off" AND FNon(ic%(6)) THEN
+  PROCreadstatus("fwstatus")
+  IF FNs("state")="error" THEN s$="No kill switch: "+FNs("message")
+ENDIF
+IF t%-hold%>=0 THEN PROCshow(14,s$)
+ENDPROC
