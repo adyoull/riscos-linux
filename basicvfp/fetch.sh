@@ -20,8 +20,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TB=$(cd "$HERE/.." && pwd)
 : "${OUT:=$TB/out/modules}"
 : "${DL:=$TB/out/pirom}"
-{ read -r zip sum url; cat > "$DL/modules.list"; } < <(grep -v '^#' "$HERE/PIROM")
 mkdir -p "$OUT" "$DL"
+{ read -r zip sum url; cat > "$DL/modules.list"; } < <(grep -v '^#' "$HERE/PIROM")
 if [ -n "${ROL_PIROM_FILE:-}" ]; then
   cp "$ROL_PIROM_FILE" "$DL/$zip.part"
 elif [ ! -s "$DL/$zip" ]; then

@@ -8,6 +8,14 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### basicvfp/fetch.sh on a clean checkout (21 Dec 2026)
+
+GitHub's CI failed at "basicvfp/fetch.sh: line 23: out/pirom/modules.list:
+No such file or directory": the script wrote its list of modules before
+making out/pirom, which only mattered where the folder wasn't there yet (a
+fresh runner whose BASICVFP cache had expired). It now makes the folder
+first. Checked with an empty output folder.
+
 ### A firewall and a VPN, from Configure (21 Dec 2026; riscos-support 1.0.0105-1, riscos-harddisc 1.0.0086-1, riscos-kernel-generic 7.2.0-11, riscos-kernel-wdk2023 7.2.0-8, riscos-kernel-pi 6.6.78-20)
 
 Chris asked for Configure plug-ins to manage Linux's firewall, coming in and
