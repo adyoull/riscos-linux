@@ -1,0 +1,13 @@
+{
+  "title": "X86Test",
+  "version": "0.01",
+  "date": "20 Dec 2026",
+  "swi_chunk": "0x5AF80",
+  "swis": ["Add", "Info", "Echo", "Crash"],
+  "commands": [
+    {"name": "X86TestHello", "min": 0, "max": 0, "help": "*X86TestHello says hello from x86-64 code in a module", "syntax": "Syntax: *X86TestHello"},
+    {"name": "X86TestSum", "min": 2, "max": 2, "help": "*X86TestSum adds two numbers in x86-64 code", "syntax": "Syntax: *X86TestSum <a> <b>"}
+  ],
+  "services": ["0x5AF80"],
+  "vectors": [0]
+}

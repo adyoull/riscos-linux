@@ -1,0 +1,13 @@
+# x86-64: OpenTTD 16.0 casts a pointer to int for a Wimp icon block (32-bit ARM); on x86-64 it's an address below 4GB
+
+--- a/src/video/sdl2_v.cpp	2026-12-19 19:15:56.791653079 -0500
++++ b/src/video/sdl2_v.cpp	2026-12-19 19:46:51.236593429 -0500
+@@ -522,7 +522,7 @@
+ 	block[24] = w;
+ 	block[25] = 0;
+ 	block[26] = (int)(1u | (1u << 3) | (1u << 4) | (1u << 8) | (7u << 24) | (1u << 28)); // indirected text, centred, black on grey
+-	block[27] = (int)text;
++	block[27] = (int)(uintptr_t)text;
+ 	block[28] = -1;                     // no validation string
+ 	block[29] = sizeof(text);
+ 

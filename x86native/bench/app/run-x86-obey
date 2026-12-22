@@ -1,0 +1,4 @@
+| !Run for the x86-64 benchmark window. !RunImage is an x86-64 program (an ELF file, executable): the run type
+| for it (x86run, in !Boot.Library) is set at start-up by the image's boot file, not here.
+Set BenchX86$Dir <Obey$Dir>
+Run <BenchX86$Dir>.!RunImage

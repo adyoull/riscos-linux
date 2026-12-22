@@ -1,0 +1,6 @@
+| Run x86-64 programs as Linux processes from now on (until the next reset or LinuxOff).
+| Double-click, or: Obey <this file> [heap MB]  (default 128; the heap is 16 to 1024 MB).
+| Sets X86Run$Linux, which the loader x86run reads. See x86native/INDEX.md.
+Set X86Run$Linux 128
+If "%0" <> "" Then Set X86Run$Linux %0
+Echo x86-64 programs now run as Linux processes (heap <X86Run$Linux> MB)

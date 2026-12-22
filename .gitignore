@@ -12,3 +12,5 @@ dl/*
 qemu/work/
 __pycache__/
 *.pyc
+x86native/out
+x86native/ports/*/work/

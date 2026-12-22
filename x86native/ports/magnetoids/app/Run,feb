@@ -1,0 +1,6 @@
+| Magnetoids (dpt/Magnetoids-in-C) with a RISC OS host, x86-64. The game's files are yours: the demo's Proggy or the
+| full game's Maincode, in this directory (the full game is used if both are there).
+Set Magnetoids$Dir <Obey$Dir>
+Set Magnetoids$Data <Magnetoids$Dir>.Proggy
+IfThere <Magnetoids$Dir>.Maincode Then Set Magnetoids$Data <Magnetoids$Dir>.Maincode
+Run <Magnetoids$Dir>.!RunImage <Magnetoids$Data>

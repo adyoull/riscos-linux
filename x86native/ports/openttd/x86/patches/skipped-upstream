@@ -1,0 +1,5 @@
+# Upstream patches (patches/openttd/16.0/series in adyoull/riscos-openttd) this build leaves out, and why.
+06 heap-dynamic-area: asks for its own heap dynamic area; the x86-64 start-up makes <program>$Heap (openttd$HeapMax MB)
+11 midisynth-music: needs the midisynth library built for x86-64 (music is off for now)
+12 neon-blitter: ARM NEON
+18 mwc-threads: MWC runs threads on a Raspberry Pi 4's other cores (ARM only)

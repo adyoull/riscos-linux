@@ -1,0 +1,3 @@
+| Run x86-64 programs inside RISC OS again (the default).
+Unset X86Run$Linux
+Echo x86-64 programs now run inside RISC OS (the default)

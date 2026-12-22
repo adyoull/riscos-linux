@@ -1,0 +1,3 @@
+# the upstream port this one is built on: its repository, and the commit it was last checked against
+repo=https://github.com/adyoull/riscos-openttd.git
+commit=59558e17d5de1349ad3eea082d662c68b46fd553

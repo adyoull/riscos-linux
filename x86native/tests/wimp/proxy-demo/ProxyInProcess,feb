@@ -1,0 +1,4 @@
+| The same, with the hog in qemu's own process (the default): while it computes, the desktop is stopped, and the observer
+| gets no null events for the 4 s: a run of zeros in Result-inprocess. Compare with ProxyLinux.
+Set ProxyDemo$Dir <Obey$Dir>
+Do Run <ProxyDemo$Dir>.observer <ProxyDemo$Dir>.proxyhog inprocess <ProxyDemo$Dir>.Done-inprocess > <ProxyDemo$Dir>.Result-inprocess

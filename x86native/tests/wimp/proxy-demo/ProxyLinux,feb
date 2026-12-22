@@ -1,0 +1,6 @@
+| The proxy demo, with the program as a Linux process (X86Run$Linux): the observer, a task in qemu's own process,
+| starts the hog (a task that computes for 4 s without polling) and counts the null events it gets, a quarter of a second
+| at a time, for 12 s. As a Linux process the hog doesn't stop the desktop: the counts stay in the hundreds. Needs the desktop
+| (Wimp tasks). The result is in the file Result-linux here, a quarter of a minute after you run this: open it in a text editor.
+Set ProxyDemo$Dir <Obey$Dir>
+Do Run <ProxyDemo$Dir>.observer <ProxyDemo$Dir>.proxyhog linux <ProxyDemo$Dir>.Done-linux > <ProxyDemo$Dir>.Result-linux

@@ -1,0 +1,5 @@
+#!/bin/sh
+# /etc/kernel/postrm.d/zz-riscos-initramfs: and its removal with the kernel
+version=$1
+[ -n "$version" ] && rm -f "/boot/initrd.img-$version"
+exit 0

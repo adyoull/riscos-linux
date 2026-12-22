@@ -1,0 +1,186 @@
+#!/bin/bash
+# riscos-install: copy the RISC OS on Linux system you are running (a live USB stick) to a disk, and make it boot.
+#
+# It asks a few things (the disk, the machine's name, whether to run an SSH server) and does the rest: an MBR
+# with a 128 MB FAT partition (what init uses for its logs and the EFI program) and one for the system, the system
+# copied (RISC OS's files in /riscos with it, so a Wi-Fi network you joined from RISC OS carries over), and
+# GRUB for both kinds of firmware: the disk starts on a BIOS machine and on a UEFI one.
+#
+# Run it as root, from a Linux shell (RISC OS's *Linux command, or ssh).   riscos-install [options]
+#   --disk /dev/sda    the disk to erase and install to (otherwise it asks, from a list)
+#   --hostname NAME    the machine's name (asked; default riscos)
+#   --ssh yes|no       run an SSH server (asked; default no)
+#   --ssh-key 'KEY'    ... allowing root in with this public key (otherwise, with ssh, it asks for a root password)
+#   --yes              don't ask to be sure (for scripts: with --disk, --hostname and --ssh nothing is asked)
+#
+# Copyright (c) 2026 Andrew Youll. MIT licence (see LICENSE).
+set -euo pipefail
+
+disk= hostname= ssh= sshkey= yes=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --disk) disk=$2; shift 2;;
+    --hostname) hostname=$2; shift 2;;
+    --ssh) ssh=$2; shift 2;;
+    --ssh-key) sshkey=$2; shift 2;;
+    --yes) yes=1; shift;;
+    -h|--help) sed -n '2,/^set -e/p' "$0" | sed 's/^# \{0,1\}//; /^set -e/d'; exit 0;;
+    *) echo "riscos-install: what is $1? (--help)" >&2; exit 2;;
+  esac
+done
+[ "$(id -u)" = 0 ] || { echo "riscos-install: run it as root" >&2; exit 1; }
+for t in lsblk sfdisk wipefs mkfs.vfat mkfs.ext4 rsync blkid findmnt grub-install; do
+  command -v $t >/dev/null || { echo "riscos-install: no $t: is this the live system?" >&2; exit 1; }
+done
+die() { echo "riscos-install: $*" >&2; exit 1; }
+say() { printf '\n== %s\n' "$*"; }
+ask() { local a; read -r -p "$1" a; echo "${a:-$2}"; }
+
+# --- where we are running from: not a disk to install to
+src_dev=$(findmnt -n -o SOURCE / || true)
+src_disk=
+if [ -b "$src_dev" ]; then
+  src_disk=/dev/$(lsblk -no PKNAME "$src_dev" 2>/dev/null | head -1)
+fi
+src_uuid=$(findmnt -n -o UUID / || true)
+[ -n "$src_uuid" ] || die "can't tell the running system's UUID"
+
+# --- the disk
+list_disks() {
+  lsblk -dnpo NAME,SIZE,TYPE,RM,TRAN,MODEL | awk -v src="$src_disk" '$3 == "disk" && $1 != src {
+      name = $1; size = $2; rm = ($4 == 1 ? "removable" : "fixed"); tran = $5; $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, "");
+      printf "  %s  %7s  %-9s %-5s %s\n", name, size, rm, tran, $0 }'
+}
+if [ -z "$disk" ]; then
+  echo "Disks (not counting the one this system is running from${src_disk:+: $src_disk}):"
+  list_disks
+  # (an empty answer asks again: a console can leave a stray newline waiting, which would answer for you)
+  while [ -z "$disk" ]; do
+    disk=$(ask "Install to which disk (e.g. /dev/sda; Ctrl-C to give up)? " "")
+  done
+fi
+case $disk in /dev/*) ;; *) [ -b "/dev/$disk" ] && disk=/dev/$disk;; esac
+[ -b "$disk" ] || die "$disk isn't a disk"
+[ "$(lsblk -dno TYPE "$disk")" = disk ] || die "$disk isn't a whole disk"
+[ "$disk" != "$src_disk" ] || die "$disk is the disk this system is running from"
+if lsblk -no MOUNTPOINTS "$disk" | grep -q .; then die "$disk has something mounted: $(lsblk -no MOUNTPOINTS "$disk" | grep . | tr '\n' ' ')"; fi
+size_b=$(blockdev --getsize64 "$disk")
+[ "$size_b" -ge $((4 * 1024 * 1024 * 1024)) ] || die "$disk is too small ($((size_b / 1048576)) MB: at least 4 GB)"
+used_b=$(df -B1 --output=used / | tail -1 | tr -d ' ')
+[ "$size_b" -gt $((used_b + 384 * 1048576 + 512 * 1048576)) ] || die "$disk is too small for this system ($((used_b / 1048576)) MB used)"
+
+echo
+echo "This will ERASE everything on $disk:"
+lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS "$disk" | sed 's/^/  /'
+if [ -z "$yes" ]; then
+  ans=$(ask "Type the disk's name ($disk) to go ahead: " "")
+  [ -n "$ans" ] || ans=$(ask "Type the disk's name ($disk) to go ahead, or Ctrl-C: " "")   # (see the stray newline, above)
+  [ "$ans" = "$disk" ] || die "not confirmed: nothing was changed"
+fi
+
+# --- the rest of the questions
+[ -n "$hostname" ] || hostname=$(ask "Name for this machine [riscos]: " riscos)
+case $hostname in *[!A-Za-z0-9-]*|-*|"") die "$hostname isn't a host name (letters, digits and -)";; esac
+if [ -z "$ssh" ]; then ssh=$(ask "Run an SSH server (to log in over the network; for updates)? [y/N]: " n); fi
+case $ssh in y|Y|yes|YES|1) ssh=yes;; *) ssh=no;; esac
+rootpw=
+if [ "$ssh" = yes ] && [ -z "$sshkey" ] && [ -z "$yes" ]; then
+  sshkey=$(ask "Public SSH key allowed to log in as root (blank: a root password instead): " "")
+  if [ -z "$sshkey" ]; then
+    read -r -s -p "Root password: " rootpw; echo
+    read -r -s -p "Again: " rootpw2; echo
+    [ -n "$rootpw" ] && [ "$rootpw" = "$rootpw2" ] || die "the passwords differ, or are empty"
+  fi
+fi
+[ "$ssh" = yes ] && [ -z "$sshkey" ] && [ -z "$rootpw" ] && die "an SSH server needs a key (--ssh-key) or a root password"
+
+# --- the disk: an MBR, the FAT partition, the system
+say "Partitioning $disk"
+for p in "$disk"?*; do [ -b "$p" ] && wipefs -af "$p" >/dev/null 2>&1 || true; done
+wipefs -af "$disk" >/dev/null
+partnum() { case $disk in *[0-9]) echo "${disk}p$1";; *) echo "$disk$1";; esac; }
+sfdisk -q --wipe always --wipe-partitions always "$disk" <<EOF
+label: dos
+unit: sectors
+
+start=2048, size=262144, type=ef, bootable
+type=83
+EOF
+udevadm settle 2>/dev/null || true
+partprobe "$disk" 2>/dev/null || blockdev --rereadpt "$disk" 2>/dev/null || true
+esp=$(partnum 1); root=$(partnum 2)
+for i in $(seq 20); do [ -b "$esp" ] && [ -b "$root" ] && break; sleep 0.5; done
+[ -b "$root" ] || die "the new partitions didn't appear ($esp, $root)"
+say "Making the file systems"
+mkfs.vfat -F 32 -n RISCOS "$esp" >/dev/null
+mkfs.ext4 -q -F -L riscos "$root"
+new_uuid=$(blkid -s UUID -o value "$root")
+[ -n "$new_uuid" ] || die "no UUID on $root"
+
+t=/mnt/riscos-target
+mkdir -p $t
+trap 'cd /; umount -R $t 2>/dev/null || true' EXIT
+mount "$root" $t
+mkdir -p $t/boot/efi
+mount "$esp" $t/boot/efi
+
+say "Copying the system (a few minutes)"
+rsync -aHAX --numeric-ids --info=progress2 --one-file-system \
+  --exclude='/proc/*' --exclude='/sys/*' --exclude='/dev/*' --exclude='/run/*' --exclude='/tmp/*' \
+  --exclude='/mnt/*' --exclude='/media/*' --exclude='/boot/efi/*' --exclude='/lost+found' \
+  --exclude='/etc/ssh/ssh_host_*' --exclude='/root/.ssh' --exclude='/var/log/*.log' --exclude='/riscos/nogrow' \
+  / $t/
+mkdir -p $t/proc $t/sys $t/dev $t/run $t/tmp $t/mnt $t/media
+chmod 1777 $t/tmp
+
+say "Setting it up for $hostname"
+echo "$hostname" > $t/etc/hostname
+if [ -f $t/riscos/net/config ]; then
+  if grep -q '^hostname=' $t/riscos/net/config; then sed -i "s/^hostname=.*/hostname=$hostname/" $t/riscos/net/config
+  else echo "hostname=$hostname" >> $t/riscos/net/config; fi
+fi
+printf 'UUID=%s / ext4 defaults 0 1\n' "$new_uuid" > $t/etc/fstab
+# the boot menu: the live system's root UUID becomes this one's
+sed -i "s/$src_uuid/$new_uuid/g" $t/boot/grub/grub.cfg
+if [ "$ssh" = yes ]; then
+  : > $t/etc/ssh/riscos-sshd                                 # init starts sshd if this is there
+  mkdir -p $t/etc/ssh/sshd_config.d
+  if [ -n "$sshkey" ]; then
+    mkdir -p -m 700 $t/root/.ssh; printf '%s\n' "$sshkey" > $t/root/.ssh/authorized_keys; chmod 600 $t/root/.ssh/authorized_keys
+    printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\n' > $t/etc/ssh/sshd_config.d/00-riscos.conf
+  else
+    printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > $t/etc/ssh/sshd_config.d/00-riscos.conf
+    echo "root:$rootpw" | chroot $t chpasswd
+  fi
+else
+  rm -f $t/etc/ssh/riscos-sshd
+fi
+
+say "Making it start: GRUB, for BIOS and UEFI"
+mount --bind /dev $t/dev; mount --bind /proc $t/proc; mount --bind /sys $t/sys
+# BIOS: the boot sector and core image, in the MBR and the gap after it
+chroot $t grub-install --target=i386-pc --boot-directory=/boot --modules="part_msdos ext2" --no-floppy "$disk" >/dev/null
+# UEFI, with Secure Boot working: Debian's signed shim (the fallback name every UEFI machine tries), the signed GRUB beside it,
+# and the config GRUB reads (EFI/debian/grub.cfg) that finds the root file system by its UUID
+for f in /usr/lib/shim/shimx64.efi.signed /usr/lib/shim/mmx64.efi.signed /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed; do
+  [ -f "$f" ] || die "no $f (shim-signed and grub-efi-amd64-signed are part of the image)"
+done
+mkdir -p $t/boot/efi/EFI/BOOT $t/boot/efi/EFI/debian
+cp /usr/lib/shim/shimx64.efi.signed $t/boot/efi/EFI/BOOT/BOOTX64.EFI
+cp /usr/lib/shim/mmx64.efi.signed $t/boot/efi/EFI/BOOT/mmx64.efi
+cp /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed $t/boot/efi/EFI/BOOT/grubx64.efi
+cat > $t/boot/efi/EFI/debian/grub.cfg <<EFICFG
+search --no-floppy --fs-uuid --set=root $new_uuid
+set prefix=(\$root)/boot/grub
+configfile \$prefix/grub.cfg
+EFICFG
+printf 'RISC OS for Linux, x86-64, installed by riscos-install. The system is the second partition (UUID %s).\r\n' "$new_uuid" > $t/boot/efi/README.TXT
+
+say "Finishing"
+sync
+umount $t/sys $t/proc $t/dev
+umount $t/boot/efi
+umount $t
+trap - EXIT
+echo
+echo "Done: $disk has RISC OS on Linux ($hostname). Remove the USB stick and restart."

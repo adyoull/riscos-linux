@@ -1,0 +1,53 @@
+#!/bin/sh
+# riscos-mkinitramfs RELEASE [OUTPUT]: the initramfs for the kernel RELEASE (default output /boot/initrd.img-RELEASE).
+#
+# RISC OS on Linux's images have no udev (riscos-support pins it out, riscos-print conflicts with it), which Debian's own
+# initramfs-tools needs to load drivers. This makes the initramfs the way the images do the same job after the boot:
+# rol-modd, which loads the module the kernel's modules.alias names for each device Linux has found. So: busybox,
+# rol-modd, the modules a machine needs to find its root file system (storage controllers, USB, MMC, virtio, the
+# file systems, and what they need: closed over modules.dep), the filtered modules.dep and modules.alias, and
+# /init (init in this directory), which loads the drivers, finds the root by its UUID, and starts the system's init.
+#
+# Copyright (c) 2026 Andrew Youll. MIT licence (see LICENSE).
+set -eu
+rel=${1:?usage: riscos-mkinitramfs RELEASE [OUTPUT]}
+out=${2:-/boot/initrd.img-$rel}
+moddir=/lib/modules/$rel
+modd=/opt/riscos/rol-modd
+init=/usr/share/riscos/initramfs/init
+[ -f "$moddir/modules.dep" ] || { echo "riscos-mkinitramfs: no $moddir/modules.dep (depmod $rel?)" >&2; exit 1; }
+[ -x "$modd" ] || { echo "riscos-mkinitramfs: no $modd (riscos-support)" >&2; exit 1; }
+bb=$(command -v busybox) || { echo "riscos-mkinitramfs: no busybox (busybox-static)" >&2; exit 1; }
+
+t=$(mktemp -d "${TMPDIR:-/var/tmp}/riscos-initramfs.XXXXXX")
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/dev" "$t/proc" "$t/sys" "$t/run" "$t/newroot" "$t/lib/modules/$rel"
+cp "$bb" "$t/bin/busybox"
+for a in $("$t/bin/busybox" --list); do [ "$a" = busybox ] || ln -sf busybox "$t/bin/$a"; done   # (not busybox itself: that is the program)
+cp "$modd" "$t/bin/rol-modd"
+cp "$init" "$t/init"
+chmod 755 "$t/init"
+
+# the modules: what is needed to find and mount a root file system, and everything those need
+want='^kernel/(drivers/(ata|scsi|nvme|block|md|mmc|virtio|message|usb|thunderbolt|firewire|pci|cdrom|memstick|misc/cardreader|dma|hv)/|fs/(ext4|jbd2|mbcache|fat|nls|isofs|squashfs|overlayfs)/|lib/|crypto/(crc|xxh|sha256|sha512|lz4|zstd|deflate)|arch/x86/crypto/crc)'
+cd "$moddir"
+awk -v want="$want" '
+  { m = $1; sub(/:$/, "", m); order[++n] = m; deps[m] = ""; for (i = 2; i <= NF; i++) deps[m] = deps[m] " " $i }
+  function need(m,   a, k, j) { if (m in keep) return; keep[m] = 1; k = split(deps[m], a, " "); for (j = 1; j <= k; j++) need(a[j]) }
+  END { for (i = 1; i <= n; i++) if (order[i] ~ want) need(order[i]); for (i = 1; i <= n; i++) if (order[i] in keep) print order[i] }
+' modules.dep > "$t/mods.list"
+while read -r m; do
+  mkdir -p "$t/lib/modules/$rel/$(dirname "$m")"
+  cp "$m" "$t/lib/modules/$rel/$m"
+done < "$t/mods.list"
+# modules.dep and modules.alias, for those modules only (rol-modd reads these two)
+awk 'NR == FNR { keep[$1] = 1; next } { m = $1; sub(/:$/, "", m); if (m in keep) print }' "$t/mods.list" modules.dep > "$t/lib/modules/$rel/modules.dep"
+awk 'NR == FNR { n = $1; sub(/.*\//, "", n); sub(/\..*/, "", n); gsub(/-/, "_", n); names[n] = 1; next }
+     $1 == "alias" { n = $NF; gsub(/-/, "_", n); if (n in names) print }' "$t/mods.list" modules.alias > "$t/lib/modules/$rel/modules.alias"
+rm "$t/mods.list"
+
+# the archive, compressed (zstd if there is one: the kernel reads gzip, xz and zstd)
+if command -v zstd >/dev/null 2>&1; then comp="zstd -19 -T0 -q"; else comp="gzip -9"; fi
+(cd "$t" && find . | cpio -o -H newc --quiet) | $comp > "$out.tmp"
+mv "$out.tmp" "$out"
+echo "riscos-mkinitramfs: $out ($(du -h "$out" | cut -f1), $(find "$t/lib/modules/$rel" -name '*.ko*' | wc -l) modules)" >&2

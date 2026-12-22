@@ -1,0 +1,48 @@
+#!/bin/sh
+# RISC OS on Linux's initramfs (made by riscos-mkinitramfs): load the drivers the hardware asks for, find the root file
+# system by the root= on the command line, and start the system's init. No udev: rol-modd (from riscos-support) does what
+# udev's coldplug does, and is run again each second while the root isn't there, for what takes time to appear (USB).
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
+root= rootfstype=auto rootflags= init=/sbin/init
+for a in $(cat /proc/cmdline); do
+  case $a in
+    root=*) root=${a#root=} ;;
+    rootfstype=*) rootfstype=${a#rootfstype=} ;;
+    rootflags=*) rootflags=${a#rootflags=} ;;
+    init=*) init=${a#init=} ;;
+  esac
+done
+rel=$(uname -r)
+say() { echo "initramfs: $*"; echo "<6>initramfs: $*" > /dev/kmsg 2>/dev/null; }
+
+# A file system is a module too, and no hardware names it: rol-modd loads what its list /riscos/modules/load names, always
+mkdir -p /riscos/modules
+echo ext4 > /riscos/modules/load
+[ "$rootfstype" = auto ] || echo "$rootfstype" >> /riscos/modules/load
+
+dev= tries=0
+while :; do
+  rol-modd -1 -m "/lib/modules/$rel" > /dev/null 2>&1
+  case $root in
+    UUID=*|LABEL=*|PARTUUID=*|PARTLABEL=*) dev=$(findfs "$root" 2>/dev/null) ;;
+    /dev/*) [ -b "$root" ] && dev=$root ;;
+    *) say "no root= on the command line"; break ;;
+  esac
+  [ -n "$dev" ] && break
+  tries=$((tries + 1))
+  { [ $tries -eq 1 ] || [ $((tries % 15)) -eq 0 ]; } && say "waiting for the root file system ($root)..."
+  sleep 1
+done
+
+if [ -z "$dev" ] || ! mount -t "$rootfstype" -o "ro${rootflags:+,$rootflags}" "$dev" /newroot; then
+  say "can't mount the root file system ($root): a shell"
+  exec sh
+fi
+say "root is $dev"
+mount -o move /dev /newroot/dev
+mount -o move /proc /newroot/proc
+mount -o move /sys /newroot/sys
+exec switch_root /newroot "$init"

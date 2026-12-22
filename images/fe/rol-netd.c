@@ -828,6 +828,16 @@ wpa_start (const char *ifn, const struct config *c)
       close (fd);
     }
   snprintf (wpa.ifn, sizeof wpa.ifn, "%s", ifn);
+  if (access (wpa_bin, X_OK))
+    {
+      static int told;
+      if (!told++)
+        {
+          netlog ("Can't start Wi-Fi: %s: %s", wpa_bin, strerror (errno));
+          say ("Can't start Wi-Fi: %s: %s", wpa_bin, strerror (errno));
+        }
+      return;
+    }
   if_up (ifn, 1);
   pid_t p = fork ();
   if (p == 0)
@@ -2016,6 +2026,19 @@ vpn_start (void)
   argv[a++] = "--verb"; argv[a++] = "3";
   argv[a++] = "--auth-retry"; argv[a++] = "none";
   argv[a] = NULL;
+  /* TUN is a module in a distribution's kernel (the x86-64 image's), and with no udev nothing loads it when openvpn
+     opens the device */
+  if (access ("/dev/net/tun", F_OK))
+    {
+      pid_t m = fork ();
+      if (m == 0)
+        {
+          execl ("/usr/sbin/modprobe", "modprobe", "-q", "tun", (char *) NULL);
+          _exit (127);
+        }
+      if (m > 0)
+        waitpid (m, NULL, 0);
+    }
   pid_t p = fork ();
   if (p == 0)
     {

@@ -1,0 +1,6 @@
+#!/bin/sh
+# /etc/kernel/postinst.d/zz-riscos-initramfs: the initramfs of a kernel that has just been installed
+version=$1
+[ -n "$version" ] || exit 0
+[ -d "/lib/modules/$version" ] || exit 0
+exec /usr/sbin/riscos-mkinitramfs "$version" "/boot/initrd.img-$version"

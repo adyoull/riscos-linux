@@ -33,6 +33,7 @@ cd qemu-8.2.2
 patch -p1 -s < "$RCD_DIR/qemu/qemu-8.2.2-align-trap.patch"
 patch -p1 -s < "$HERE/qemu-8.2.2-riscos-linux.patch"
 patch -p1 -s < "$HERE/qemu-8.2.2-glibc-sched-attr.patch"
+patch -p1 -s < "$HERE/qemu-8.2.2-riscos-x86-native.patch"
 mkdir build && cd build
 STATIC_OPT=; NAME=qemu-arm-riscos
 [ "${STATIC:-0}" = 1 ] && { STATIC_OPT=--static; NAME=qemu-arm-riscos-static; }

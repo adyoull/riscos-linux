@@ -36,8 +36,7 @@ static void splash (const char *what);
 static char fat_dev[96];
 static pid_t fat_logs_pid;	/* the child copying the logs to the FAT partition */
 
-/* "Raspberry Pi 5 Model B Rev 1.0" etc., the PC's DMI vendor and product
-   name, or "" (a VM without either) */
+/* "Raspberry Pi 5 Model B Rev 1.0" etc., or "" (a VM) */
 static char model[128];
 
 /* The serial console for messages: ttyAMA0 (a Pi's UART) unless the kernel
@@ -90,25 +89,7 @@ read_model (void)
       ssize_t n = read (fd, model, sizeof model - 1);
       model[n > 0 ? n : 0] = 0;
       close (fd);
-      return;
     }
-  /* no device tree: a PC (or a VM with DMI): "vendor product" */
-  char v[64] = "", pn[64] = "";
-  static const char *const f[] = { "/sys/class/dmi/id/sys_vendor",
-				   "/sys/class/dmi/id/product_name" };
-  char *o[] = { v, pn };
-  for (int i = 0; i < 2; i++)
-    {
-      fd = open (f[i], O_RDONLY | O_CLOEXEC);
-      if (fd < 0)
-	continue;
-      ssize_t n = read (fd, o[i], 63);
-      close (fd);
-      o[i][n > 0 ? n : 0] = 0;
-      o[i][strcspn (o[i], "\r\n")] = 0;
-    }
-  if (v[0] || pn[0])
-    snprintf (model, sizeof model, "%s%s%s", v, v[0] && pn[0] ? " " : "", pn);
 }
 
 /* ROL$VideoCore in RISC OS: 1 on a Pi whose VideoCore decodes H.264 for
@@ -362,6 +343,48 @@ modules_up (void)
     }
 }
 
+
+/* --- sshd, for a development image (openssh-server in it: mkimage-x86_64.sh, DEV_TOOLS): so the
+   Linux side can be watched from outside. Host keys are made on the first boot. Run only if the
+   package is there and /etc/ssh/riscos-sshd exists (a development image has it; riscos-install makes it if asked). */
+static void
+sshd_up (void)
+{
+  if (access ("/usr/sbin/sshd", X_OK) || access ("/etc/ssh/riscos-sshd", F_OK))
+    return;
+  mkdir ("/run/sshd", 0755);
+  if (access ("/etc/ssh/ssh_host_ed25519_key", F_OK) && access ("/usr/bin/ssh-keygen", X_OK) == 0)
+    {
+      pid_t k = fork ();
+      if (k == 0)
+	{
+	  int null = open ("/dev/null", O_RDWR);
+	  dup2 (null, 0);
+	  dup2 (null, 1);
+	  dup2 (null, 2);
+	  execl ("/usr/bin/ssh-keygen", "ssh-keygen", "-A", (char *) NULL);
+	  _exit (127);
+	}
+      if (k > 0)
+	waitpid (k, NULL, 0);
+    }
+  pid_t p = fork ();
+  if (p == 0)
+    {
+      int null = open ("/dev/null", O_RDWR);
+      int out = open ("/var/log/sshd.out", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+      dup2 (null, 0);
+      dup2 (out >= 0 ? out : null, 1);
+      dup2 (out >= 0 ? out : null, 2);
+      setsid ();
+      /* -D: it stays in the foreground, as init's child (init does not wait for it: it never
+         ends); its messages go to /var/log/sshd.log, what it prints to /var/log/sshd.out */
+      execl ("/usr/sbin/sshd", "/usr/sbin/sshd", "-D", "-E", "/var/log/sshd.log", (char *) NULL);
+      _exit (127);
+    }
+  if (p > 0)
+    say ("sshd: started (log /var/log/sshd.log)\n", "");
+}
 
 /* --- network: rol-netd, which RISC OS's Configure plug-in (Linux network)
    controls through /riscos/net/config and reads /riscos/net/status from */
@@ -927,8 +950,12 @@ job_mode (void)
 	execl ("/opt/riscos/RISCOS.IMG", "RISCOS.IMG", "--abort-on-input",
 	       (char *) NULL);
       else
-	execl ("/opt/riscos/qemu-arm-riscos", "qemu-arm-riscos",
-	       "/opt/riscos/RISCOS.IMG", "--abort-on-input", (char *) NULL);
+	{
+	  /* development: a qemu-arm-riscos on the job disk (/job/qemu) is used in place of the
+	     image's, so that a change to qemu is tried without making the image again */
+	  const char *q = access ("/job/qemu", X_OK) == 0 ? "/job/qemu" : "/opt/riscos/qemu-arm-riscos";
+	  execl (q, "qemu-arm-riscos", "/opt/riscos/RISCOS.IMG", "--abort-on-input", (char *) NULL);
+	}
       _exit (127);
     }
   int limit = atoi (t), st = 0, done = 0;
@@ -1457,6 +1484,22 @@ media_setup (void)
   mkdir ("/riscos/mediactl", 0755);
   if (lchown ("/riscos/mediactl", RO_UID, RO_GID)) { }
   unlink ("/riscos/mediactl/discs");
+}
+
+/* A folder of the machine this runs on, when the VM was started with a 9p
+   share tagged "hostshare" (make run-x86_64 does, with HOST_SHARE=DIR): it
+   appears in RISC OS as IXFS:$.riscos.HardDisc4.Host. Nothing happens
+   without the share, and the folder is left empty. */
+static void
+host_share_setup (void)
+{
+  const char *mp = "/riscos/HardDisc4/Host";
+  mkdir (mp, 0755);
+  if (lchown (mp, RO_UID, RO_GID)) { }
+  if (mount ("hostshare", mp, "9p", 0, "trans=virtio,version=9p2000.L,msize=524288,cache=none") == 0)
+    say ("Host folder shared as HardDisc4.Host%s\n", "");
+  else if (errno != ENOENT && errno != ENODEV)
+    say ("HardDisc4.Host: can't mount the shared folder (%s)\n", strerror (errno));
 }
 
 /* --- rol-cmd: runs Linux commands for RISC OS (*Linux, the updates
@@ -2075,21 +2118,7 @@ set_ram_size (int native)
   if (!m)
     return;
   long long kb = strtoll (m + 13, NULL, 10);
-  /* the size in MB can be set: /riscos/ramsize (the number alone) */
-  long long set = 0;
-  {
-    char rb[16];
-    int rfd = open ("/riscos/ramsize", O_RDONLY | O_CLOEXEC);
-    ssize_t rn = rfd >= 0 ? read (rfd, rb, sizeof rb - 1) : -1;
-    if (rfd >= 0)
-      close (rfd);
-    if (rn > 0)
-      {
-	rb[rn] = 0;
-	set = strtoll (rb, NULL, 10);
-      }
-  }
-  long long mb = set > 0 ? set : kb / 1024 - (native ? 160 : 400);
+  long long mb = kb / 1024 - (native ? 160 : 400);
   if (mb > 4095)
     mb = 4095;
   if (mb < 64)
@@ -2292,6 +2321,7 @@ main (void)
   modules_up ();
   splash ("Starting the network");
   network_up ();
+  sshd_up ();
   time_daemon ();
   battery_daemon ();
   cmd_up ();
@@ -2347,15 +2377,16 @@ main (void)
 	native = t > 0 && waitpid (t, &ts, 0) == t && WIFEXITED (ts)
 		 && WEXITSTATUS (ts) == 0;
       }
-    if (native)
+  }
+  /* the port maps from 0x1000: x86-64 programs run natively at RISC OS's own addresses, and ARM code natively on an ARM
+     machine. The Pi and custom kernels have a limit of 4096; Debian's kernel has 65536, which has to come down (x86run says
+     "the guest at its own addresses" if it didn't). */
+  {
+    int mfd = open ("/proc/sys/vm/mmap_min_addr", O_WRONLY | O_CLOEXEC);
+    if (mfd >= 0)
       {
-	/* the port maps from 0x1000 */
-	int mfd = open ("/proc/sys/vm/mmap_min_addr", O_WRONLY | O_CLOEXEC);
-	if (mfd >= 0)
-	  {
-	    if (write (mfd, "4096", 4) < 0) { }
-	    close (mfd);
-	  }
+	if (write (mfd, "4096", 4) < 0) { }
+	close (mfd);
       }
   }
   splash ("Starting RISC OS");
@@ -2391,6 +2422,7 @@ main (void)
   }
   set_ram_size (native);
   media_setup ();
+  host_share_setup ();
   loader_mount ();
   if (protect_on ())
     protect_setup ();

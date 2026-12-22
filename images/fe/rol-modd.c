@@ -1,6 +1,6 @@
 /* rol-modd: loads Linux's driver modules for the RISC OS for Linux images.
  *
- * The images have no udev and no modprobe. The kernels have the drivers
+ * The images have no udev and no modprobe. (Debian's kernel's modules are compressed: see insert.) The kernels have the drivers
  * the machines themselves need built in; drivers for things people plug
  * in or fit (USB and PCI Wi-Fi and Ethernet adapters, mobile broadband
  * sticks) are modules in /usr/lib/modules/<kernel release>, and this loads
@@ -241,6 +241,59 @@ is_loaded (const char *name)
   return access (p, F_OK) == 0;
 }
 
+/* Options for a module, as modprobe reads them: "options NAME args..." lines in the .conf files in /etc/modprobe.d (- and _ alike
+   in the name). Returns the arguments of all such lines, or "". */
+static const char *
+module_options (const char *name, char *out, size_t n)
+{
+  out[0] = 0;
+  DIR *d = opendir ("/etc/modprobe.d");
+  if (!d)
+    return out;
+  struct dirent *e;
+  while ((e = readdir (d)))
+    {
+      size_t l = strlen (e->d_name);
+      if (l < 6 || strcmp (e->d_name + l - 5, ".conf"))
+        continue;
+      char p[300];
+      snprintf (p, sizeof p, "/etc/modprobe.d/%s", e->d_name);
+      FILE *f = fopen (p, "r");
+      if (!f)
+        continue;
+      char line[512];
+      while (fgets (line, sizeof line, f))
+        {
+          char *q = line;
+          while (*q == ' ' || *q == '\t')
+            q++;
+          if (strncmp (q, "options", 7) || (q[7] != ' ' && q[7] != '\t'))
+            continue;
+          q += 7;
+          while (*q == ' ' || *q == '\t')
+            q++;
+          size_t k = 0;
+          while (name[k] && q[k] && (name[k] == q[k] || ((name[k] == '-' || name[k] == '_') && (q[k] == '-' || q[k] == '_'))))
+            k++;
+          if (name[k] || (q[k] != ' ' && q[k] != '\t'))
+            continue;
+          q += k;
+          while (*q == ' ' || *q == '\t')
+            q++;
+          q[strcspn (q, "\r\n#")] = 0;
+          if (*q && strlen (out) + strlen (q) + 2 < n)
+            {
+              if (out[0])
+                strcat (out, " ");
+              strcat (out, q);
+            }
+        }
+      fclose (f);
+    }
+  closedir (d);
+  return out;
+}
+
 static int
 insert (const char *rel, const char *name, const char *why)
 {
@@ -259,7 +312,15 @@ insert (const char *rel, const char *name, const char *why)
       say ("%s: %s", p, strerror (errno));
       return -1;
     }
-  int r = syscall (SYS_finit_module, fd, "", 0);
+  /* Debian's kernels have compressed modules (foo.ko.xz, .zst, .gz): the kernel decompresses them, if it is asked to
+     (MODULE_INIT_COMPRESSED_FILE, with CONFIG_MODULE_DECOMPRESS: a kernel without it says so, EINVAL) */
+  size_t pl = strlen (p);
+  int flags = 0;
+  if ((pl > 3 && (!strcmp (p + pl - 3, ".xz") || !strcmp (p + pl - 3, ".gz"))) || (pl > 4 && !strcmp (p + pl - 4, ".zst")))
+    flags = 4;
+  char opts[400];
+  module_options (name, opts, sizeof opts);
+  int r = syscall (SYS_finit_module, fd, opts, flags);
   int err = errno;
   close (fd);
   if (r && err != EEXIST)
@@ -267,7 +328,7 @@ insert (const char *rel, const char *name, const char *why)
       say ("%s not loaded: %s (%s)", name, strerror (err), why);
       return -1;
     }
-  say ("loaded %s (%s)", name, why);
+  say ("loaded %s (%s)%s%s", name, why, opts[0] ? " with " : "", opts);
   return 0;
 }
 

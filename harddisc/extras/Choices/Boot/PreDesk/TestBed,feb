@@ -38,6 +38,9 @@ X RMReInit WaveSynth
 X RMReInit StringLib
 X RMReInit Percussion
 X RMEnsure SharedSound 0 RMLoad <IXFS$HardDisc4>.TestBed.Modules.SharedSound
+| x86-64 programs (filetype &FE6, native on the machine's own CPU: x86run loads them) where the
+| image has the loader (the x86-64 image does; the ARM ones don't)
+X IfThere <IXFS$HardDisc4>.!Boot.Library.x86run Then Set Alias$@RunType_FE6 <IXFS$HardDisc4>.!Boot.Library.x86run %%*0
 | *Linux: runs Linux commands (the image's rol-cmd runs them; Updates uses it)
 X RMEnsure LinuxShell 0 RMLoad <IXFS$HardDisc4>.TestBed.Modules.LinuxShell
 | *IXRun goes through *LinuxUser: rol-cmd runs the command (through the
