@@ -129,7 +129,7 @@ The licence texts are in `licences/` and on each image's FAT partition.
     firmware comes from Debian's `firmware-*` packages, which the kernel packages depend on.
 - **The Linux side:** `aarch64-linux-gnu-gcc -O2 -static images/fe/NAME.c -o NAME`, or `make fe`
   (`make fe ARCH=x86_64` for the x86-64 image: the host's gcc, with libcrypt).
-- **x86-64 (work in progress, Peter Naulls):** `kernel/x86_64-7.2` (mainline v7.2,
+- **x86-64 (work in progress):** `kernel/x86_64-7.2` (mainline v7.2,
   `mkconfig.sh` from `x86_64_defconfig` and `fragment`), `STATIC=1 qemu/build.sh`,
   `images/mkimage-x86_64.sh` (it needs riscos-rolpkg with amd64 packages, not yet
   published), `make run-x86_64`.
