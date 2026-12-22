@@ -21,10 +21,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <kernel.h>
 #include <swis.h>
 
-#define VERSION "0.04 (11 Nov 2026)"
+#define VERSION "0.05 (20 Dec 2026)"
 
 #define IXSupport_LinuxSyscall	0x59EC0
 #define NR_read		3
@@ -105,6 +106,7 @@ static Term *terms[MAXTERMS];
 static int task, iconbar = -1, quit;
 static int xeig = 1, yeig = 1, scrw = 1280, scrh = 800;	/* (pixels) */
 static int scale = 1, CW = 16, CH = 32, dx = 2, dy = 2;
+static int compact;		/* text height Compact: 8 by 8 pixels, as at the F12 command line */
 static int maxrows = 40, maxcols = 80;
 static char token[40];
 static unsigned jobcount;
@@ -983,6 +985,55 @@ term_puts (Term *t, const char *s)
 
 /* --- the window ------------------------------------------------------------ */
 
+/* a character's height in pixels, before the scale (Large text): the system
+   font's own 8 with Compact text, or where pixels are tall; else 16, as the
+   desktop has it */
+static int
+char_h (void)
+{
+  return compact || yeig >= 2 ? 8 : 16;
+}
+
+/* --- choices: Choices:RiSH.Choices, a text file of "Name: value" lines;
+   only TextHeight (Compact or Normal) so far. Large text isn't kept: it
+   follows the screen's size. ------------------------------------------- */
+
+static void
+load_choices (void)
+{
+  char buf[512];
+  int type = 0, size = 0;
+  if (_swix (OS_File, _INR (0, 1) | _OUT (0) | _OUT (4), 17, "Choices:RiSH.Choices", &type, &size)
+      || type != 1 || size <= 0 || size >= (int) sizeof buf
+      || _swix (OS_File, _INR (0, 3), 16, "Choices:RiSH.Choices", buf, 0))
+    return;
+  buf[size] = 0;
+  for (char *l = buf; l && *l; )
+    {
+      char *e = strchr (l, '\n');
+      if (e)
+	*e++ = 0;
+      if (!strncasecmp (l, "TextHeight:", 11))
+	{
+	  char *v = l + 11;
+	  while (*v == ' ')
+	    v++;
+	  compact = !strncasecmp (v, "Compact", 7);
+	}
+      l = e;
+    }
+}
+
+/* written when the choice changes: the folder made if need be */
+static void
+save_choices (void)
+{
+  char text[64];
+  int n = snprintf (text, sizeof text, "TextHeight: %s\n", compact ? "Compact" : "Normal");
+  _swix (OS_File, _INR (0, 1) | _IN (4), 8, "<Choices$Write>.RiSH", 0);
+  _swix (OS_File, _INR (0, 2) | _INR (4, 5), 10, "<Choices$Write>.RiSH.Choices", 0xFFF, text, text + n);
+}
+
 static void
 read_mode (void)
 {
@@ -996,7 +1047,7 @@ read_mode (void)
   dx = 1 << xeig;
   dy = 1 << yeig;
   CW = (8 * scale) << xeig;
-  CH = ((yeig >= 2 ? 8 : 16) * scale) << yeig;
+  CH = (char_h () * scale) << yeig;
   maxcols = (scrw << xeig) / CW;
   if (maxcols > MAXCOLS)
     maxcols = MAXCOLS;
@@ -1313,14 +1364,14 @@ redraw (Term *t, int update, const int *area)
     }
   else if (_swix (Wimp_RedrawWindow, _IN (1) | _OUT (0), b, &more))
     return;
-  /* RiSH's characters are 8 by 16 pixels (times the scale); the size and
-     spacing other programs' system font text is drawn with are put back
-     afterwards, as they were */
+  /* RiSH's characters are 8 by 16 pixels, or 8 by 8 with Compact text
+     (times the scale); the size and spacing other programs' system font
+     text is drawn with are put back afterwards, as they were */
   int in[5] = { 162, 163, 164, 165, -1 }, was[5] = { 8, 16, 8, 16, 0 };
   if (more)
     {
       _swix (OS_ReadVduVariables, _INR (0, 1), in, was);
-      char_size (6, 8 * scale, (yeig >= 2 ? 8 : 16) * scale);
+      char_size (6, 8 * scale, char_h () * scale);
     }
   int any = more;
   while (more)
@@ -1691,7 +1742,9 @@ new_term (int root)
   t->used = 1;
   t->root = root;
   t->cols = 80 > maxcols ? maxcols : 80;
-  t->rows = 24 > maxrows ? maxrows : 24;
+  /* 24 rows; Compact text, twice as many in the same height */
+  int r = compact && yeig < 2 ? 48 : 24;
+  t->rows = r > maxrows ? maxrows : r;
   t->outfd = -1;
   reset_term (t);
   strcpy (t->title, root ? "ROOT: RiSH with full Linux privileges" : "RiSH");
@@ -2303,8 +2356,9 @@ show_menu (Term *t, int x, int y)
       menu_item (menu, 0, 0, "New terminal");
       menu_item (menu, 1, 0, "Copy");
       menu_item (menu, 2, 0, "Paste");
-      menu_item (menu, 3, scale == 2 ? 1 : 0, "Large text");
-      menu_item (menu, 4, 0x80, "Close");
+      menu_item (menu, 3, compact ? 1 : 0, "Compact text");
+      menu_item (menu, 4, scale == 2 ? 1 : 0, "Large text");
+      menu_item (menu, 5, 0x80, "Close");
       if (!t->sel)
 	menu[7 + 1 * 6 + 2] |= 1 << 22;	/* nothing selected: Copy is grey */
       if (t->state != S_RUN)
@@ -2315,16 +2369,29 @@ show_menu (Term *t, int x, int y)
       menu_item (menu, 0, 0, "Info");
       menu_item (menu, 1, 0, "New terminal");
       menu_item (menu, 2, 0, "Root shell");
-      menu_item (menu, 3, scale == 2 ? 1 : 0, "Large text");
-      menu_item (menu, 4, 0x80, "Quit");
-      y = 96 + 44 * 5;
+      menu_item (menu, 3, compact ? 1 : 0, "Compact text");
+      menu_item (menu, 4, scale == 2 ? 1 : 0, "Large text");
+      menu_item (menu, 5, 0x80, "Quit");
+      y = 96 + 44 * 6;
       x -= 64;
     }
   _swix (Wimp_CreateMenu, _INR (1, 3), menu, x, y);
 }
 
+static void rescale (int s, int oldch);
+
 static void
 set_scale (int s)
+{
+  rescale (s, 0);
+}
+
+/* the scale (Large text) or the height (Compact text) changed: Large text
+   keeps each terminal's columns and rows; a new height keeps its window's
+   size, with more rows or fewer (oldch: the old character height, 0 for a
+   new scale) */
+static void
+rescale (int s, int oldch)
 {
   scale = s;
   read_mode ();
@@ -2335,12 +2402,18 @@ set_scale (int s)
 	b[0] = t->win;
 	if (_swix (Wimp_GetWindowState, _IN (1), b))
 	  continue;
-	int cols = t->cols > maxcols ? maxcols : t->cols, rows = t->rows > maxrows ? maxrows : t->rows;
+	int cols = t->cols > maxcols ? maxcols : t->cols, rows = t->rows;
+	if (oldch)
+	  rows = (rows * oldch + CH / 2) / CH;
+	if (rows > maxrows)
+	  rows = maxrows;
+	if (rows < 1)
+	  rows = 1;
 	resize (t, cols, rows);
 	set_extent (t);
 	t->grew = 0;
-	/* the same columns and rows, moved if need be to stay on the
-	   screen (above the icon bar) */
+	/* the same columns and rows (or, for a new height, the same size),
+	   moved if need be to stay on the screen (above the icon bar) */
 	int sw = scrw << xeig, sh = scrh << yeig, w = cols * CW, h = rows * CH;
 	if (b[1] + w > sw)
 	  b[1] = sw - w < 0 ? 0 : sw - w;
@@ -2359,6 +2432,17 @@ set_scale (int s)
       }
 }
 
+/* Compact text on or off, kept in RiSH's choices: every terminal keeps
+   its window's size */
+static void
+set_compact (int s)
+{
+  int oldch = CH;
+  compact = s;
+  save_choices ();
+  rescale (scale, oldch);
+}
+
 static void
 menu_choice (int item)
 {
@@ -2373,8 +2457,10 @@ menu_choice (int item)
       else if (item == 2)
 	paste (menu_term);
       else if (item == 3)
-	set_scale (scale == 2 ? 1 : 2);
+	set_compact (!compact);
       else if (item == 4)
+	set_scale (scale == 2 ? 1 : 2);
+      else if (item == 5)
 	close_term (menu_term);
     }
   else
@@ -2390,9 +2476,12 @@ menu_choice (int item)
 	new_term (1);
 	break;
       case 3:
-	set_scale (scale == 2 ? 1 : 2);
+	set_compact (!compact);
 	break;
       case 4:
+	set_scale (scale == 2 ? 1 : 2);
+	break;
+      case 5:
 	quit = 1;
 	break;
       }
@@ -2437,10 +2526,10 @@ main (int argc, char **argv)
   make_palette ();
   read_mode ();
   if (scrw >= 2560)
-    {
-      scale = 2;
-      read_mode ();
-    }
+    scale = 2;
+  /* Compact text, as last chosen; Large text is separate, as above */
+  load_choices ();
+  read_mode ();
   /* the icon bar */
   b[0] = -1;
   b[1] = 0; b[2] = 0; b[3] = 68; b[4] = 68;

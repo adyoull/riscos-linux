@@ -1,4 +1,4 @@
-RiSH, the RISC Shell, 0.04 (11 Nov 2026)
+RiSH, the RISC Shell, 0.05 (20 Dec 2026)
 ========================================
 A Linux terminal for the RISC OS desktop, on RISC OS on Linux.
 
@@ -21,7 +21,14 @@ for an xterm. Install what you need from a root terminal, for example
 The window can be resized (the program inside is told) and the scroll bar
 shows what has scrolled off the top (1000 lines). "Large text" on the
 menu doubles the size of the text, for 4K screens; it is on to begin with
-on a screen 2560 pixels wide or more.
+on a screen 2560 pixels wide or more. "Compact text" is the text's
+height, separate from its size: the system font's own 8 by 8 pixels, as
+at the F12 command line, for twice the lines in the same window (with
+Large text, 16 by 16).
+
+RiSH remembers Compact text (in Choices:RiSH.Choices, as
+"TextHeight: Compact" or "TextHeight: Normal"); Large text isn't kept, as
+it follows the screen.
 
 Keys: everything goes to Linux except F12 and the other keys RISC OS
 keeps. The cursor keys, Home, Copy (End), Page Up and Down, Insert,
