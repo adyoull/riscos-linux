@@ -9,6 +9,8 @@
 #   make unixlib     out/unixlib/libunixlib.a (UnixLib + the port's patch;
 #                    not part of all: it clones riscos-unixlib and GCCSDK)
 #   make harddisc    out/harddisc/HardDisc4 (downloaded, unpacked in RISC OS)
+#   make harddisc-full  out/harddisc-full/HardDisc4: HardDisc4 with riscos-recipes'
+#                    disc layers over it (LAYERS, default rpi-extras; RECIPES_DIR)
 #   make basicvfp    out/modules/BASICVFP,ffa (from RISC OS Open's Pi ROM)
 #   make programs    the test programs -> out/tests
 #   make check       tests/run.sh
@@ -33,6 +35,20 @@ endif
 export RCD_DIR
 RISCOS_TOOLCHAIN ?= $(RCD_DIR)/toolchain/env
 export RISCOS_TOOLCHAIN
+
+# Which hard disc the x86-64 image gets: DISC=harddisc4 (RISC OS Open's HardDisc4, the default) or DISC=full
+# (harddisc-full: HardDisc4 with riscos-recipes' disc layers). Either way the overlay (the x86-64 demo programs,
+# x86native's make overlay) goes over it last.
+DISC ?= harddisc4
+ifeq ($(DISC),harddisc4)
+  HD_DIR := out/harddisc/HardDisc4
+  HD_TARGET := out/harddisc/HardDisc4
+else ifeq ($(DISC),full)
+  HD_DIR := out/harddisc-full/HardDisc4
+  HD_TARGET := harddisc-full
+else
+  $(error DISC=$(DISC): it is harddisc4 or full)
+endif
 
 all: qemu modules rom tools programs
 
@@ -95,13 +111,13 @@ comma := ,
 HOST_SHARE_ARGS = $(if $(HOST_SHARE),-virtfs local$(comma)path=$(HOST_SHARE)$(comma)mount_tag=hostshare$(comma)security_model=none$(comma)id=hs0)
 out/bin/qemu-arm-riscos-static: $(wildcard qemu/*.patch) qemu/build.sh
 	STATIC=1 qemu/build.sh
-image-x86_64: out/bin/qemu-arm-riscos-static out/rom/RISCOS.IMG out/harddisc/HardDisc4
+image-x86_64: out/bin/qemu-arm-riscos-static out/rom/RISCOS.IMG $(HD_TARGET)
 	$(MAKE) fe ARCH=x86_64
 	$(MAKE) modules
 	mkdir -p out/pirom
 	$(MAKE) basicvfp
 	$(MAKE) -C x86native RCD_DIR=$(RCD_DIR) overlay
-	OUTIMG=$(X86_IMG) images/mkimage-x86_64.sh
+	OUTIMG=$(X86_IMG) HARDDISC=$(CURDIR)/$(HD_DIR) images/mkimage-x86_64.sh
 X86_RUN_DISK ?= $(CURDIR)/out/x86_64/run.qcow2
 run-x86_64:
 	@test -f $(X86_IMG) || { echo "no image at $(X86_IMG): make image-x86_64"; exit 1; }
@@ -152,13 +168,25 @@ harddisc: out/harddisc/HardDisc4
 out/harddisc/HardDisc4: harddisc/HD4 harddisc/fetch.sh harddisc/xattr2comma.py | qemu rom
 	harddisc/fetch.sh
 
+# Not part of all: HardDisc4 with riscos-recipes' disc layers over it, in LAYERS order (their recipes are built
+# first: rr rebuilds only what changed). harddisc/combine.sh: RISC OS Open's HardDisc4 always wins (an application
+# comes from a layer only if none of that name is there; other files only where none is there), and nothing in
+# harddisc/exclude comes from a layer. combine.log beside it says what came from where.
+RECIPES_DIR ?= $(abspath ../riscos-recipes)
+RECIPES_TARGET ?= x86_64-x32
+LAYERS ?= rpi-extras
+harddisc-full: out/harddisc/HardDisc4
+	cd $(RECIPES_DIR) && ./rr build -t $(RECIPES_TARGET) $(LAYERS)
+	harddisc/combine.sh out/harddisc/HardDisc4 out/harddisc-full/HardDisc4 harddisc/exclude \
+	  $(foreach l,$(LAYERS),$(RECIPES_DIR)/out/$(RECIPES_TARGET)/pkg/$(l)/disc/$(l))
+
 # With make -j, link the programs only after the UnixLib asked for with them.
 programs: $(filter unixlib,$(MAKECMDGOALS))
 	$(MAKE) -C tests/programs OUT=$(CURDIR)/out/tests
 
 check: all
 	@echo "== scripts parse"
-	@for s in bin/rol-run tests/run.sh rom/fetch.sh harddisc/fetch.sh basicvfp/fetch.sh unixlib/build.sh qemu/build.sh; do bash -n $$s || exit 1; done
+	@for s in bin/rol-run tests/run.sh rom/fetch.sh harddisc/fetch.sh harddisc/combine.sh basicvfp/fetch.sh unixlib/build.sh qemu/build.sh; do bash -n $$s || exit 1; done
 	@echo "== tests in RISC OS for Linux"
 	tests/run.sh
 
@@ -168,4 +196,4 @@ image:
 clean:
 	rm -rf out qemu/work
 
-.PHONY: all qemu modules rom tools unixlib harddisc basicvfp programs check image clean
+.PHONY: all qemu modules rom tools unixlib harddisc harddisc-full basicvfp programs check image clean

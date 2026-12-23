@@ -401,7 +401,7 @@ skipped.
 bin/rol-run                  the runner
 tools/rol-kvm.c              the headless screen (SocketKVM front end) for desktop mode
 tools/tbshot.s               *TBShot, a screenshot from inside RISC OS
-harddisc/                    HardDisc4: which one (HD4), fetch.sh, xattr2comma.py
+harddisc/                    HardDisc4: which one (HD4), fetch.sh, xattr2comma.py; combine.sh, exclude (harddisc-full)
 unixlib/                     UnixLib with the port's patch: UNIXLIB, the patch, build.sh
 modules/VFPSupport/          VFPSupport for the port (assembler)
 modules/VFPSupport/elementary/  ROOL's elementary functions in GNU as (v3, v4) and objasm2gas.py

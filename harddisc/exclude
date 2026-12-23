@@ -1,0 +1,3 @@
+# What harddisc/combine.sh never takes from a layer (make harddisc-full), one a line:
+#   !Name     an application of that name, wherever it is
+#   a/path    a path relative to the disc (shell patterns allowed)
