@@ -917,6 +917,16 @@ DAC_notsparse
         LDR     r10, [r10, #RAMLIMIT]   ; get total RAM size
         CMP     r10, r5, LSR #Log2PageSize ; if requested maximum size is > total
         MOVLS   r5, r10, LSL #Log2PageSize ; then set max to total. Note no special handling of R5=-1 is needed (R5=-1 will get treated as 4GB-1. If RAMLIMIT < 4GB then R5 will be clamped correctly, if RAMLIMIT >= 4GB then the request will fail regardless because we only have limited logical address space to work with)
+  [ MEMM_Type = "Linux"
+        ; Linux: with RAMLIMIT at 4GB or more (5.31-48) nothing above has
+        ; clamped a maximum over 4GB - 4KB (R5 = -1 with the -1 clamp off),
+        ; and rounding it up to a page below would wrap it to 0, an area
+        ; with no address space. Keep it at 4GB - 4KB, so that it fails for
+        ; want of address space, as the comment above says.
+        CMN     r5, #&1000              ; C set if r5 >= 4GB - 4KB
+        BICCS   r5, r5, #&FF0           ; then make it 4GB - 4KB exactly
+        BICCS   r5, r5, #&00F
+  ]
 
 DAC_roundup
         SUB     r10, r11, #1            ; also round up to a page multiple
@@ -1042,6 +1052,13 @@ DAC_PullEnv_ReturnError
         STR     r7, [r2, #DANode_PMPSize]
         BEQ     %FT44
         STR     r3, [r2, #DANode_SparseHWM]
+  [ MEMM_Type = "Linux"
+        ; (5.31-48) at most &FFFFF pool pages, just under 4GB: what a
+        ; pool's Linux memory file can hold (c.LinuxC PMP_MAX_PAGES)
+        CMP     r9, #&100000
+        MOVHS   r9, #&100000
+        SUBHS   r9, r9, #1
+  ]
         TEQ     r9, #0
         STR     r9, [r2, #DANode_PMPMaxSize]
         BEQ     %FT44

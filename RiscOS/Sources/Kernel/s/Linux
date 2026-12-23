@@ -206,8 +206,11 @@ ARM_Analyse
         ; RAM size in pages. Memory comes from Linux as it's used, so this
         ; is what RISC OS reports (*Fx 0, Task Manager) and the most one
         ; dynamic area may be. The HAL has it from ROL_RAMSIZE_MB (the
-        ; memory Linux has free for RISC OS, up to 4095MB: it must stay
-        ; below 4GB, the kernel's sums are 32-bit); without that, 3GB.
+        ; memory Linux has free for RISC OS, up to 64GB); without that,
+        ; 3GB. Over 4GB is fine (5.31-48): RAM is counted in pages, the
+        ; calls that give bytes stop at 2GB (DynArea_PMP_BigByteCount), and
+        ; each Wimp slot and PMP is a Linux memory file, mapped only while
+        ; in use, so all of it can be used, not just 4GB of addresses.
         LDR     a1, =__HAL_rampages
         LDR     a1, [a1]
         TEQ     a1, #0

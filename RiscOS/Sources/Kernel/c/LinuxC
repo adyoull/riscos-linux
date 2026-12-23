@@ -707,8 +707,12 @@ static struct pmp_rec *pmp_get(struct DANode *da) {
 }
 
 // The file holds the pool's pages: as many as there are pool pages.
+// (5.31-48) Up to PMP_MAX_PAGES, just under 4GB: ix_ftruncate is
+// ftruncate64 with an unsigned 32-bit length (it stopped at 2GB, so pool
+// pages above that weren't in the file and touching them was a SIGBUS).
+#define PMP_MAX_PAGES 0xFFFFFu
 static int pmp_file_size(struct DANode *da, uint32_t pages) {
-  if (pages >= 0x80000) pages = 0x7FFFF;     // ix_off_t is 32-bit signed
+  if (pages > PMP_MAX_PAGES) pages = PMP_MAX_PAGES;
   return ix_ftruncate(da->File, pages * PageSize);
 }
 
@@ -832,6 +836,9 @@ const void *do_PMP_Resize(struct DANode *da, uint32_t *r2) {
     if (p) pmp_file_size(da, old);
     return 0;
   }
+  // no more pool pages than the file can hold (PMP_MAX_PAGES)
+  if (old >= PMP_MAX_PAGES) change = 0;
+  else if ((uint32_t)change > PMP_MAX_PAGES - old) change = PMP_MAX_PAGES - old;
   if (change == 0) { r2[0] = 0; return 0; }
   want = old + change;
   {
@@ -897,6 +904,16 @@ void do_PMP_GetPages(struct DANode *da, uint32_t *e, uint32_t n) {
 // When the area goes (DAR_delink): its records' memory
 void do_PMP_Free(struct DANode *da) {
   uint32_t *phys = (uint32_t *)da->PMP;
+  // (5.31-48) The pool pages still claimed go back to the free pool. The
+  // native kernel releases them one by one first (OS_DynamicArea 21), but
+  // that code is under DA_Batman, which is off here, so removing a PMP
+  // with pages in it (UnixLib's heaps when a program ends) lost them from
+  // the free pool's count for good: the Task Manager's Free went down and
+  // stayed down, though Linux had the memory back.
+  if (da->Flags & DynAreaFlags_PMP) {
+    free_give(da->PMPSize);
+    da->PMPSize = 0;
+  }
   if ((da->Flags & DynAreaFlags_PMP) && phys && phys[da->PMPMaxSize] != PMP_NONE) {
     struct pmp_rec *p = (struct pmp_rec *)phys[da->PMPMaxSize];
     phys[da->PMPMaxSize] = PMP_NONE;

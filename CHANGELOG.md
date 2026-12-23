@@ -6,6 +6,54 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-48 (built 23 Dec 2026)
+
+- **RISC OS sees and uses all of a machine's memory, past 4GB** (Andrew:
+  "how do we get RISC OS on Linux to show and use 8GB?"). The HAL took
+  RISC OS's RAM size from Linux (`ROL_RAMSIZE_MB`) but stopped at 4095MB,
+  "the kernel's sums are 32-bit". They aren't, where it matters: RISC OS
+  counts RAM in pages, and RISC OS Open's kernel already copes with more
+  than 4GB for its 8GB Pi ROM (the calls that give bytes stop at 2GB,
+  `DynArea_PMP_BigByteCount`; the Task Manager and the Wimp ask in pages).
+  And on Linux the memory beyond RISC OS's 4GB of addresses can really be
+  used: each Wimp task's memory and each physical memory pool (PMP) is a
+  Linux memory file, mapped in only while it's in use. The HAL now takes
+  up to 64GB (`mixed/Linux/HAL/c/Main`; riscos-support 1.0.0106-1's init
+  passes more than 4095MB). One program still has RISC OS's 4GB of
+  addresses, as on an 8GB Pi.
+- **Removing a physical memory pool gives its memory back to the free
+  pool** (`Kernel/c/LinuxC` do_PMP_Free; since 5.31-3). The native kernel
+  releases a pool's pages one by one before removing it, but that code is
+  under `DA_Batman`, which is off on Linux, so a pool removed with pages
+  still in it (UnixLib's heaps when a program ends) took them out of the
+  free pool's count for good. Linux had the memory back, but the Task
+  Manager's Free went down and stayed down, and once it reached nothing,
+  areas and Wimp slots could no longer grow. Found by this build's test:
+  three 1.5GB pools, removed, left Free at 960MB of 5573MB.
+- **A dynamic area asked for with a maximum near 4GB no longer gets none**
+  (`Kernel/s/ChangeDyn`, Linux only). With RAM at 4GB or more, nothing
+  clamped such a maximum (R5 = -1 with the -1 clamp turned off, or
+  &FFFFF001 upwards), and rounding it up to a page wrapped it to 0: an area
+  with no address space. It is now kept at 4GB - 4KB, so the request fails
+  for want of address space, as the kernel's own comment says it should.
+  RISC OS Open's kernel has the same wrap on an 8GB Pi.
+- **A physical memory pool can hold up to 4GB, not 2GB** (`Kernel/c/LinuxC`,
+  `s/ChangeDyn`). A pool's Linux memory file stopped at 2GB, so pool pages
+  above that weren't in it, and touching one would have been a SIGBUS. The file now
+  goes to just under 4GB (ftruncate64 takes an unsigned length), and a
+  pool can't be made or grown past what the file holds.
+- **Tested** (QEMU, a 6GB virtual Pi-like machine, riscos-support
+  1.0.0106-1's init): RISC OS's memory 5586MB; OS_ReadMemMapInfo and the
+  free pool in pages give the whole amount, the byte calls 2GB, and the
+  Task Manager shows Free 5705424K. Three 1.5GB pools, each written page by
+  page and all held at once: 4608MB written (5.31-47: stopped at 4032MB,
+  the free pool empty), and Free back to where it was after removing them
+  (5.31-47: 960MB left). One 2.5GB pool written whole. A dynamic area with
+  maximum -1 and the clamp off fails for address space instead of being
+  made with none. On a 3GB machine everything is as in 5.31-47; the ROM's
+  modules are the same as 5.31-47's, and !Edit, !Draw, !Paint, !Alarm and
+  !Chars start. 5.31-47 with the new init stays at 4095MB.
+
 ## 5.31-47 (built 21 Dec 2026)
 
 - **Non-blocking connect returns EINPROGRESS** (John, NewsHound 1.52-1.55:
