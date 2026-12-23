@@ -77,20 +77,25 @@ $(OUT)/!BenchARM/!RunImage,ff8: $(OUT)/obj/bench-arm-gui bench/app/run-obey
 	cp bench/app/run-obey "$(OUT)/!BenchARM/!Run,feb"
 # What goes into the images' HardDisc4: the image build copies the folder OVERLAY (out/x86_64/harddisc in riscos-linux,
 # laid out as HardDisc4 is: anything else can be put there too) over HardDisc4 at the end. This fills it with the
-# applications (Apps) and the test programs, scripts and modules (TestBed/x86native) built here.
+# demonstration programs (Demo64-x86) and the test programs, scripts and modules (TestBed/x86native) built here.
 OVERLAY ?= $(abspath ../out/x86_64/harddisc)
 NETSURF ?= $(RCD_DIR)/toolchain/work-x86_64/netsurf/out/!NetSurf
 MAGNETOIDS ?= ports/magnetoids/out/!Magnetoids
 PAINT ?= $(RCD_DIR)/toolchain/work-x86_64/paint/out/!Paint
 overlay: all
-	mkdir -p $(OVERLAY)/Apps $(OVERLAY)/TestBed/x86native
-	for a in '!BenchARM' '!BenchX86' '!OpenTTD'; do [ -d "$(OUT)/$$a" ] && rsync -a --exclude=OpenTTDlog --exclude=OpenTTDout "$(OUT)/$$a" $(OVERLAY)/Apps/; done; true
-	# NetSurf (toolchain/x86_64/netsurf: build.sh, templates.sh, package.sh), beside the ARM one in Apps.Network
-	if [ -d '$(NETSURF)' ]; then mkdir -p $(OVERLAY)/Apps/x86 && rsync -a --delete '$(NETSURF)' $(OVERLAY)/Apps/x86/; fi
+	# the x86-64 demonstration programs, in HardDisc4.Demo64-x86 ("Demo 64-x86": RISC OS names take no space),
+	# with its ReadMe; Apps.x86 and the three in Apps are where they were before (removed, so an old overlay
+	# doesn't keep a second copy)
+	rm -rf $(OVERLAY)/Apps/x86 $(OVERLAY)/Apps/!BenchARM $(OVERLAY)/Apps/!BenchX86 $(OVERLAY)/Apps/!OpenTTD
+	mkdir -p $(OVERLAY)/Demo64-x86 $(OVERLAY)/TestBed/x86native
+	cp demo-readme.txt $(OVERLAY)/Demo64-x86/ReadMe,fff
+	for a in '!BenchARM' '!BenchX86' '!OpenTTD'; do [ -d "$(OUT)/$$a" ] && rsync -a --exclude=OpenTTDlog --exclude=OpenTTDout "$(OUT)/$$a" $(OVERLAY)/Demo64-x86/; done; true
+	# NetSurf (toolchain/x86_64/netsurf: build.sh, templates.sh, package.sh); the ARM one stays in Apps.Network
+	if [ -d '$(NETSURF)' ]; then rsync -a --delete '$(NETSURF)' $(OVERLAY)/Demo64-x86/; fi
 	# !Paint (riscos-crossdev toolchain/x86_64/paint)
-	if [ -d '$(PAINT)' ]; then mkdir -p $(OVERLAY)/Apps/x86 && rsync -a --delete '$(PAINT)' $(OVERLAY)/Apps/x86/; fi
+	if [ -d '$(PAINT)' ]; then rsync -a --delete '$(PAINT)' $(OVERLAY)/Demo64-x86/; fi
 	# Magnetoids (ports/magnetoids/build.sh)
-	if [ -d '$(MAGNETOIDS)' ]; then mkdir -p $(OVERLAY)/Apps/x86 && rsync -a --delete '$(MAGNETOIDS)' $(OVERLAY)/Apps/x86/; fi
+	if [ -d '$(MAGNETOIDS)' ]; then rsync -a --delete '$(MAGNETOIDS)' $(OVERLAY)/Demo64-x86/; fi
 	mkdir -p $(OVERLAY)/TestBed/x86native/ProxyDemo
 	if [ -x "$(RCD_DIR)/toolchain/env-x86_64/bin/x86_64-unknown-riscos-gcc" ]; then \
 	  $(RCD_DIR)/toolchain/env-x86_64/bin/x86_64-unknown-riscos-gcc -m64 -O2 tests/wimp/proxy-hog.c -o $(OVERLAY)/TestBed/x86native/ProxyDemo/proxyhog && \

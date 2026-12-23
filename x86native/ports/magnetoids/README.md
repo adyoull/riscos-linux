@@ -3,7 +3,7 @@
 [dpt/Magnetoids-in-C](https://github.com/dpt/Magnetoids-in-C) (David Thomas, MIT: a C translation of Oregan's 1994
 Archimedes game), pinned at 243af6c, with `host/riscos.c` in place of its SDL3 host. The engine is unchanged.
 
-    ./build.sh          # out/!Magnetoids (in the image as HardDisc4.Apps.x86.!Magnetoids)
+    ./build.sh          # out/!Magnetoids (in the image as HardDisc4.Demo64-x86.!Magnetoids)
     tests/host.sh       # the host with a stand-in engine, in the VM: screen, 50 Hz, sound
 
 **The game's files are not included.** Put the demo's `Proggy` (from `!MGNTOIDS`; public domain per its `!Help`) or
