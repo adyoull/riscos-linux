@@ -1552,6 +1552,21 @@ DAR_notPMP
 
 ; First try to shrink area to zero size
 
+ [ MEMM_Type = "Linux"
+        ; (5.31-50) Not a PMP. The native kernel never resizes a PMP to
+        ; remove it: it unmaps and releases its pages with OS_DynamicArea
+        ; 22 and 21 (under DA_Batman, above), which don't call the area's
+        ; handler. Here a PMP went to OS_ChangeDynamicArea, which calls the
+        ; handler's resize, and a handler that refuses (ARMEABISupport's
+        ; always does) stopped the removal: each freed mmap or thread stack
+        ; left its area behind, 100MB of addresses each, until none were
+        ; left (Multicore, 23 Dec 2026). c.LinuxC's do_PMP_Free gives the
+        ; pages back to the free pool, and the area's file and addresses
+        ; go below, so there's nothing to shrink.
+        LDR     lr, [r10, #DANode_Flags]
+        TST     lr, #DynAreaFlags_PMP
+        BNE     DAR_delink
+ ]
         Push    "r0-r2"
         MOV     r0, r1                  ; area number
         LDR     r2, [r10, #DANode_Size] ; get current size

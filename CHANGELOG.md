@@ -6,6 +6,29 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-50 (built 23 Dec 2026)
+
+- **Freed mmap blocks and thread stacks give their address space back**
+  (Multicore's handoff of 23 Dec: each freed thread stack left an empty
+  100MB area behind, until threads could no longer start, with or without
+  MWC). ARMEABISupport makes a PMP dynamic area for each mmap and removes
+  it when its last block is unmapped. The native kernel removes a PMP by
+  unmapping and releasing its pages (OS_DynamicArea 22 and 21), which
+  doesn't call the area's handler; that code is under `DA_Batman`, off on
+  Linux, so here the removal first resized the area with
+  OS_ChangeDynamicArea, which calls the handler, and ARMEABISupport's
+  handler always refuses. The removal stopped there, and the area stayed,
+  reserving its 100MB of addresses. `Kernel/s/ChangeDyn`: on Linux a PMP
+  goes straight to being taken off the list; do_PMP_Free (5.31-48) gives
+  its pages back to the free pool, and its file and addresses are released
+  as for any area. As natively, a PMP's handler isn't called to remove it.
+- **Tested** (QEMU, ARMEABISupport 1.05, Multicore's test): 5.31-49 failed
+  at map 25 ("Unable to allocate logical address space") and left 25 areas
+  `mmap#0` to `mmap#24` behind; 5.31-50 did all four rounds of 400 maps,
+  each at the same address, three runs in a row, with no areas left over.
+  5.31-48's memory pool test as before (Free back afterwards); the ROM's
+  modules the same as 5.31-49's.
+
 ## 5.31-49 (built 23 Dec 2026)
 
 - **OS_Memory 8 tells programs how much memory there is** (Andrew, after
