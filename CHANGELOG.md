@@ -8,6 +8,31 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Memory over 4GB (23 Dec 2026; riscos-rom 5.31-48, riscos-support 1.0.0106-1)
+
+- **RISC OS shows and uses all of the memory Linux has free for it**, not
+  at most 4095MB: on an 8GB Pi, most of the 8GB. init (`set_ram_size`) passes
+  up to 64GB as `ROL_RAMSIZE_MB`, and RISC OS 5.31-48 takes it (an older
+  ROM stops at 4095MB itself, so the two can be updated in either order).
+  RISC OS counts memory in pages, so `*Fx 0` and the Task Manager show it
+  all; calls that answer in bytes stop at 2GB, as on an 8GB Pi with RISC OS
+  Open's ROM. It can all be used, because each Wimp task's memory and each
+  memory pool is its own Linux memory file, mapped in only while in use;
+  one program still has RISC OS's 4GB of addresses.
+- RISC OS 5.31-48 also gives a removed memory pool's pages back to the free
+  pool (they were lost from the Task Manager's Free for good, though Linux
+  had the memory back), lets one pool reach just under 4GB (2GB before),
+  and keeps a dynamic area asked for with a maximum near 4GB from being
+  made with no address space. See the ROM's CHANGELOG
+  (`riscos-5.31-source`).
+- riscos-support 1.0.0106-1 is also the first package with pull request
+  #1's init and rol-snd changes (the console from the command line, the DMI
+  model, `/riscos/ramsize`, waiting for rol-snd's lists, the HDA mixer).
+- Tested under QEMU: 5586MB on a 6GB machine, 4608MB written across three
+  pools held at once, Free back afterwards; a 3GB machine as before.
+
+### x86-64 groundwork, from radrestoration (pull request #1; 21 Dec 2026)
+
 ### x86-64 groundwork, from pull request #1; 21 Dec 2026)
 
 radrestoration's work towards an x86-64 (PC and VM) image, merged:

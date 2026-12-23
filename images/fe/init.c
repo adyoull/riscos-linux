@@ -2058,8 +2058,12 @@ out:
 /* RISC OS's RAM: what Linux has free for it (MemAvailable, less some for
    Linux itself to go on working: its screen, sound and network programs,
    files it caches, and QEMU's code buffer when RISC OS isn't native), up
-   to 4095MB, as ROL_RAMSIZE_MB for the HAL. *Fx 0 and the Task Manager
-   show it; without it the kernel says 3GB whatever the machine has. */
+   to 64GB, as ROL_RAMSIZE_MB for the HAL. *Fx 0 and the Task Manager
+   show it; without it the kernel says 3GB whatever the machine has.
+   From ROM 5.31-48 it may be over 4GB: each Wimp task's memory and each
+   memory pool is a Linux memory file, so RISC OS can use it all, though
+   one program still has only RISC OS's 4GB of addresses. An older ROM
+   stops at 4095MB itself. */
 static void
 set_ram_size (int native)
 {
@@ -2090,8 +2094,8 @@ set_ram_size (int native)
       }
   }
   long long mb = set > 0 ? set : kb / 1024 - (native ? 160 : 400);
-  if (mb > 4095)
-    mb = 4095;
+  if (mb > 65536)
+    mb = 65536;
   if (mb < 64)
     mb = 64;
   char v[16];
