@@ -13,7 +13,7 @@ The description (JSON):
   version      "0.01"            date   "20 Dec 2026"            (help string: title, tab, version (date))
   swi_chunk    the first SWI number of the module's chunk (a multiple of 64)    "0x5AF80"
   swis         the SWI names after the prefix (swi_prefix, default the title): ["Add", "Info"]
-  commands     [{"name": "X86TestHello", "min": 0, "max": 0, "help": "...", "syntax": "..."}]
+  commands     [{"name": "X86TestHello", "min": 0, "max": 0, "gstrans": 0, "help": "...", "syntax": "..."}]  (gstrans: bit n set = argument n is GSTrans'd by the OS first)
   services     the service call numbers to pass on (others are ignored in the shim: it's cheaper)
   vectors      the vector numbers to claim (OS_Claim) once the module is initialised and release (OS_Release)
                before it is finalised, e.g. [34] for ColourV.  Each goes to Mod_Vector (see x86mod.h):
@@ -101,13 +101,14 @@ def main():
             w(f'        .asciz {q(c["name"])}')
             w('        .balign 4')
             w(f'        .word cmd_{i} - header')
-            w(f'        .byte {c.get("min", 0)}, 0, {c.get("max", 255)}, {c.get("flags", 0)}')
-            w(f'        .word cmdsyn_{i} - header')
+            w(f'        .byte {c.get("min", 0)}, {c.get("gstrans", 0)}, {c.get("max", 255)}, {c.get("flags", 0)}')
+            w(f'        .word {"0" if "syntax" in c and c["syntax"] is None else f"cmdsyn_{i} - header"}')
             w(f'        .word cmdhelp_{i} - header')
         w('        .word 0')
         for i, c in enumerate(cmds):
             w(f'cmdhelp_{i}: .asciz {q(c.get("help", c["name"]))}')
-            w(f'cmdsyn_{i}:  .asciz {q(c.get("syntax", "Syntax: *" + c["name"]))}')
+            if not ("syntax" in c and c["syntax"] is None):
+                w(f'cmdsyn_{i}:  .asciz {q(c.get("syntax", "Syntax: *" + c["name"]))}')
         w('        .balign 4')
     # the common call into the x86 code: r4 = reason, the stack holds r0-r12 and lr
     w('''
@@ -160,6 +161,18 @@ resume_stub:                            @ run a SWI for the x86 code, then say s
         w('        beq     2f')
         w('        cmp     lr, r1')
         w('        bne     1b')
+        if vectors and 0x27 in services:
+            # Service_Reset: the kernel has dropped the vector claims, take them again (r12 = the private word's address)
+            w('        cmp     r1, #0x27')
+            w('        bne     4f')
+            w('        stmfd   sp!, {r0-r2}')
+            for v in vectors:
+                w(f'        mov     r0, #{v}')
+                w(f'        adrl    r1, vec_{v}')
+                w('        mov     r2, r12')
+                w('        swi     0x2001f                 @ OS_Claim')
+            w('        ldmfd   sp!, {r0-r2}')
+            w('4:')
         w('        ldmfd   sp!, {r2, lr}')
         w('        ENTRY 2')
         w('2:      ldmfd   sp!, {r2, lr}')
