@@ -9,6 +9,11 @@
 #    taken whole;
 #  - EXCLUDE lists what never comes from a layer, one a line: "!Name" (an application, wherever it is) or a path
 #    relative to the disc (shell patterns allowed, "*" matching "/" too).
+#  - PackMan's records (riscos-recipes writes one for each package in !Boot.Resources.!Packages: Info.NAME and a line
+#    in Status) come with the files, so PackMan knows what is installed: Status lines are added to the disc's, and a
+#    package whose application the base kept gets no record (the base's copy isn't that package). The components a
+#    package's Control marks LookAt are looked at when the desktop starts, as PackMan has it: a Filer_Boot line in the
+#    Desktop boot file's BootBoot section (the section riscos-harddisc's installer adds to as well).
 # OUT/../combine.log lists what was added and what was left out, and why. OUT/../manifest.tsv has a line for each
 # file on the disc: path, where it came from (BASE_NAME, default HardDisc4, or the layer), package, version, licence,
 # source, taken from each layer's LAYER.manifest beside it (riscos-recipes writes them).
@@ -37,7 +42,8 @@ excluded() {   # relative-path name
 }
 
 # the shared directories, merged file by file (as find tests)
-shared="-name !Boot -o -name !System -o -name !Fonts -o -name !Scrap"
+shared="-name !Boot -o -name !System -o -name !Fonts -o -name !Scrap -o -name !Packages"
+pk='!Boot/Resources/!Packages' status='!Boot/Resources/!Packages/Status,fff'
 set -f   # (so that $shared's "!" names are passed as they are)
 
 # every application name already there (",xxx" never ends a directory's name)
@@ -61,11 +67,52 @@ for layer in "$@"; do
   while IFS= read -r -d '' f; do
     rel=${f#./}
     if excluded "$rel" "${rel##*/}"; then echo "excluded  $rel" >> "$log"
+    elif [ "$rel" = "$status" ]; then :   # (below, line by line)
     elif [ -e "$tmp/$rel" ] || [ -L "$tmp/$rel" ]; then echo "kept base $rel" >> "$log"
     else mkdir -p "$tmp/$(dirname "$rel")"; cp -a "$layer/$rel" "$tmp/$rel"; echo "added     $rel" >> "$log"
          printf '%s\t%s\n' "$layer" "$rel" >> "$added"
     fi
   done < <(cd "$layer" && find . -type d -name '!*' ! \( $shared \) -prune -o \( -type f -o -type l \) -print0)
+  # PackMan's records: each package's Status line (none for one already recorded, or whose application the base
+  # kept), and its LookAt components looked at
+  if [ -f "$layer/$status" ]; then
+    while IFS=$'\t' read -r n rest || [ -n "$n" ]; do
+      [ -n "$n" ] || continue
+      if [ -f "$tmp/$status" ] && cut -f1 "$tmp/$status" | grep -qxF "$n"; then echo "kept base PackMan's record of $n" >> "$log"; continue; fi
+      apps=$(tr '\r' '\n' < "$layer/$pk/Info/$n/Files,fff" | sed -n 's|^\([^!]*\.![^.]*\)\..*|\1|p' | sort -u | tr . /)
+      kept=
+      for a in $apps; do grep -qxF "kept base $a (there is a ${a##*/} already)" "$log" && kept=$a; done
+      if [ -n "$kept" ]; then
+        rm -rf "${tmp:?}/$pk/Info/$n"; sed -i "/^added     ${pk//\//\\/}\/Info\/$n\//d" "$log"
+        echo "no record $n (the base kept $kept)" >> "$log"; continue
+      fi
+      if [ -s "$tmp/$status" ] && [ -n "$(tail -c1 "$tmp/$status")" ]; then printf '\n' >> "$tmp/$status"; fi
+      printf '%s\t%s' "$n" "$rest" >> "$tmp/$status"
+      echo "added     PackMan's record of $n" >> "$log"
+      grep -q "^$layer"$'\t'"$status\$" "$added" || printf '%s\t%s\n' "$layer" "$status" >> "$added"
+      # LookAt (Components: "Apps.Document.!PipeDream (Movable LookAt), ..."): the boot looks at it, as PackMan has it
+      tr '\r' '\n' < "$layer/$pk/Info/$n/Control,fff" | sed -n 's/^Components: *//p' | tr ',' '\n' | { grep 'LookAt' || true; } |
+        sed 's/(.*)//; s/^ *//; s/ *$//' | while read -r c; do
+        case $c in
+          Resources.*) d=!Boot/Resources/${c#Resources.}; ro=BootResources:${c#Resources.} ;;
+          System.*) d=!Boot/Resources/!System/${c#System.}; ro=System:${c#System.} ;;
+          *) d=$c; ro=Boot:^.$c ;;
+        esac
+        d=$(printf '%s' "$d" | tr . /)
+        [ -d "$tmp/$d" ] || { echo "no look at $c (not on the disc)" >> "$log"; continue; }
+        dt="$tmp/!Boot/Choices/Boot/Desktop,fea" line="Filer_Boot $ro"
+        [ -f "$dt" ] || { echo "no look at $c (no Desktop boot file)" >> "$log"; continue; }
+        grep -qxF "$line" "$dt" && continue
+        if grep -q '^|Start RISCOS BootBoot' "$dt"; then
+          awk -v l="$line" '/^\|Start RISCOS BootBoot/ { inb = 1 } inb && /^\|End/ { print l; inb = 0 } { print }' "$dt" > "$dt.new"
+          cat "$dt.new" > "$dt"; rm -f "$dt.new"
+        else
+          printf '\n%s\n%s\n%s\n' "|Start RISCOS BootBoot 0.01 Auto tasks" "$line" "|End" >> "$dt"
+        fi
+        echo "look at   $c" >> "$log"
+      done
+    done < "$layer/$status"
+  fi
 done
 
 # the manifest: the base's files, then what each layer added (an application: everything under it), with what that

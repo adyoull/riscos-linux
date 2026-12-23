@@ -256,7 +256,18 @@ if [ "${1:-}" = --root ]; then
   # this is there
   hd=$R/riscos/HardDisc4; pm=$ST/usr/share/riscos/packman-app/'!PackMan'
   mkdir -p "$hd/!Boot/Resources/!Packages" "$hd/!Boot/Choices/PackMan"
+  # (a HardDisc4 with disc layers, DISC=full, already has records of its own packages: their Status lines are kept
+  # after PackMan's own, the last line with no newline, as PackMan writes it)
+  pst="$hd/!Boot/Resources/!Packages/Status,fff"; old_st=
+  [ -f "$pst" ] && old_st=$(cat "$pst")
   cp -a "$pm/Resources/!Packages/." "$hd/!Boot/Resources/!Packages/"
+  if [ -n "$old_st" ]; then
+    printf '%s\n' "$old_st" | while IFS=$'\t' read -r n rest; do
+      [ -n "$n" ] && ! cut -f1 "$pst" | grep -qxF "$n" || continue
+      if [ -s "$pst" ] && [ -n "$(tail -c1 "$pst")" ]; then printf '\n' >> "$pst"; fi
+      printf '%s\t%s' "$n" "$rest" >> "$pst"
+    done
+  fi
   cp "$TOP/images/packman/Paths,fff" "$hd/!Boot/Resources/!Packages/Paths,fff"
   cp "$TOP/harddisc/extras/Choices/PackMan/Sources,fff" "$hd/!Boot/Choices/PackMan/Sources,fff"
   mkdir -p "$hd/!Boot/Resources/!Packages"/{Lists,Cache}
