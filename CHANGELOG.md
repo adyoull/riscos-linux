@@ -6,6 +6,27 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-49 (built 23 Dec 2026)
+
+- **OS_Memory 8 tells programs how much memory there is** (Andrew, after
+  5.31-48's test showed it). On Linux the kernel switched off OS_Memory's
+  physical-memory reasons as a block (0, 6-9, 12-15, 19-23), and 8 went
+  with them, so a program asking how much RAM there is got "Bad reason
+  code". The others really can't work here (Linux has the physical pages),
+  but 8 only reports amounts, and its code was already in the ROM:
+  `Kernel/s/MemInfo` now sends it to MemoryAmounts. DRAM (type 1) is RISC
+  OS's memory in pages, the whole of it beyond 4GB too (5.31-48); VRAM
+  (2), ROM (3) and I/O space (4) are 0, as there are none (the ROM and
+  I/O parts asked the HAL and kernel for things the Linux build doesn't
+  have, so they answer 0 before reaching that); soft ROM (5) is the ROM
+  image's size, as it is loaded into memory, as on a Raspberry Pi. So the
+  start-up banner now counts the ROM image too, as on a Pi.
+- **Tested** (QEMU, 6GB): type 1 1428736 pages (5581MB, all of RISC OS's
+  memory), types 2-4 0, type 5 1024 pages (4MB), type 0 "Parameters not
+  recognised" as the specification says (5.31-48: "Bad reason code" for
+  all); the rest of 5.31-48's memory test as before; the ROM's modules the
+  same as 5.31-48's.
+
 ## 5.31-48 (built 23 Dec 2026)
 
 - **RISC OS sees and uses all of a machine's memory, past 4GB** (Andrew:

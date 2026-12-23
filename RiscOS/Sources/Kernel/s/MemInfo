@@ -71,7 +71,13 @@ MemReturn
  |
         B       %BT20                           ; 6
         B       %BT20                           ; 7
+  [ Linux
+        ; (5.31-49) the amounts of memory: there's no physical memory to
+        ; convert, map or reserve here, but how much there is can be told
+        B       MemoryAmounts                   ; 8
+  |
         B       %BT20                           ; 8
+  ]
         B       %BT20                           ; 9
  ]
         B       %BT20                           ; Reason code 10 reserved (for free pool locking)
@@ -825,6 +831,13 @@ MemoryAmounts   ROUT
         MOVEQ   r1, #0
         B       %FT97
 30
+  [ Linux
+        ; Linux: no ROM chip (the ROM image is in Linux's memory: soft ROM,
+        ; below), and no I/O space; the HAL has no HAL_PhysInfo, and
+        ; IOAllocTop/IOAllocLimit mean nothing here
+        MOV     r1, #0
+        B       %FT98
+  ]
         Push    "r0, sb, ip"
         AddressHAL
         MOV     r0, #PhysInfo_HardROM
@@ -837,6 +850,10 @@ MemoryAmounts   ROUT
         Pull    "r0, sb, ip"
         B       %FT97
 40
+  [ Linux
+        MOV     r1, #0
+        B       %FT98
+  ]
         LDR     r1, =ZeroPage
         LDR     r3, [r1, #IOAllocTop]
         LDR     r1, [r1, #IOAllocLimit]
