@@ -10,7 +10,7 @@
 #                    not part of all: it clones riscos-unixlib and GCCSDK)
 #   make harddisc    out/harddisc/HardDisc4 (downloaded, unpacked in RISC OS)
 #   make harddisc-full  out/harddisc-full/HardDisc4: HardDisc4 with riscos-recipes'
-#                    disc layers over it (LAYERS, default rpi-extras; RECIPES_DIR)
+#                    disc layers over it (LAYERS, default rpi-extras rpi-image; RECIPES_DIR)
 #   make basicvfp    out/modules/BASICVFP,ffa (from RISC OS Open's Pi ROM)
 #   make programs    the test programs -> out/tests
 #   make check       tests/run.sh
@@ -175,9 +175,10 @@ out/harddisc/HardDisc4: harddisc/HD4 harddisc/fetch.sh harddisc/xattr2comma.py |
 # with its package, version and licence.
 RECIPES_DIR ?= $(abspath ../riscos-recipes)
 RECIPES_TARGET ?= x86_64-x32
-LAYERS ?= rpi-extras
-harddisc-full: out/harddisc/HardDisc4
-	cd $(RECIPES_DIR) && ./rr build -t $(RECIPES_TARGET) $(LAYERS)
+LAYERS ?= rpi-extras rpi-image
+# (rpi-image reads the RISC OS Pi image's FileCore disc in RISC OS on Linux: this repository's qemu, ROM and SCSILinux)
+harddisc-full: out/harddisc/HardDisc4 modules
+	cd $(RECIPES_DIR) && RL_DIR=$(CURDIR) ./rr build -t $(RECIPES_TARGET) $(LAYERS)
 	BASE_NAME=$$(grep -v "^#" harddisc/HD4 | cut -d" " -f1) \
 	  harddisc/combine.sh out/harddisc/HardDisc4 out/harddisc-full/HardDisc4 harddisc/exclude \
 	  $(foreach l,$(LAYERS),$(RECIPES_DIR)/out/$(RECIPES_TARGET)/pkg/$(l)/disc/$(l))

@@ -3,7 +3,8 @@
 # HardDisc4, as harddisc/fetch.sh sets it up) and the layers laid over it in order (riscos-recipes' disc layers:
 # trees laid out as HardDisc4 is, filetypes as ",xxx" suffixes). The base always wins:
 #  - an application (a "!" directory) comes from a layer only if no application of that name is already there,
-#    anywhere; it then comes whole, at the layer's path;
+#    anywhere; it then comes whole, at the layer's path (in Documents, Programming and Sources, where they are
+#    examples, only if nothing is at that path);
 #  - everything else is added only where nothing of that name is there already, file by file: that includes what is
 #    in !Boot, !System, !Fonts and !Scrap, which hold what many packages share (modules, fonts) and are merged, not
 #    taken whole;
@@ -41,6 +42,10 @@ excluded() {   # relative-path name
   return 1
 }
 
+# example programs in books and source folders (Documents, Programming, Sources) are not installed applications: a
+# name there that is elsewhere already (a tutorial's !Munchie, one for each step) is still added, at its own path
+docs() { case $1 in Documents/*|Programming/*|Sources/*) return 0 ;; *) return 1 ;; esac; }
+
 # the shared directories, merged file by file (as find tests)
 shared="-name !Boot -o -name !System -o -name !Fonts -o -name !Scrap -o -name !Packages"
 pk='!Boot/Resources/!Packages' status='!Boot/Resources/!Packages/Status,fff'
@@ -57,7 +62,8 @@ for layer in "$@"; do
   while IFS= read -r -d '' a; do
     rel=${a#./}; n=${rel##*/}
     if excluded "$rel" "$n"; then echo "excluded  $rel" >> "$log"
-    elif [ -n "${have[$n]:-}" ]; then echo "kept base $rel (there is a $n already)" >> "$log"
+    elif [ -n "${have[$n]:-}" ] && ! docs "$rel"; then echo "kept base $rel (there is a $n already)" >> "$log"
+    elif [ -e "$tmp/$rel" ]; then echo "kept base $rel" >> "$log"
     else
       mkdir -p "$tmp/$(dirname "$rel")"; cp -a "$layer/$rel" "$tmp/$rel"; have[$n]=1
       echo "added     $rel" >> "$log"; printf '%s\t%s/\n' "$layer" "$rel" >> "$added"
@@ -79,6 +85,8 @@ for layer in "$@"; do
     while IFS=$'\t' read -r n rest || [ -n "$n" ]; do
       [ -n "$n" ] || continue
       if [ -f "$tmp/$status" ] && cut -f1 "$tmp/$status" | grep -qxF "$n"; then echo "kept base PackMan's record of $n" >> "$log"; continue; fi
+      [ -f "$layer/$pk/Info/$n/Files,fff" ] && [ -f "$layer/$pk/Info/$n/Control,fff" ] ||
+        { echo "no record $n (the layer has no Info for it)" >> "$log"; continue; }
       apps=$(tr '\r' '\n' < "$layer/$pk/Info/$n/Files,fff" | sed -n 's|^\([^!]*\.![^.]*\)\..*|\1|p' | sort -u | tr . /)
       kept=
       for a in $apps; do grep -qxF "kept base $a (there is a ${a##*/} already)" "$log" && kept=$a; done
