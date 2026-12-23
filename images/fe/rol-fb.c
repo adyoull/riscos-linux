@@ -101,6 +101,14 @@ struct report { int32_t reason; uint32_t a, b, c; };
 static int sock = -1, screen_fd = -1;
 static unsigned char *pixels;
 static int width, height, log2bpp = -1, mode_changed;
+/* The desktop has started: SocketKVM's Resize task sends C_CLOSE_CTL 1
+   from its Wimp_Initialise. Until then, in a window (not a real monitor),
+   RISC OS's start-up modes (640 x 256, then 640 x 480) are scaled into
+   the window rather than the window being set to each in turn: it jumped
+   twice at every start (RISCOSonLinux issue 5). After 60 seconds without
+   a desktop, modes are matched anyway. */
+static int desktop_up;
+static long desktop_wait_until;
 static int row_bytes;				/* width * bytes per pixel + extra */
 static uint32_t ncolour, modeflags;
 #define MF_64K 0x80				/* 16 bpp: 5:6:5 */
@@ -693,6 +701,40 @@ drm_open (void)
     char name[32] = "";
     struct drm_version v = { .name_len = sizeof name - 1, .name = name };
     ioctl (drm_fd, DRM_IOCTL_VERSION, &v);
+    /* A real monitor or a VM's window? A window takes any size, so the
+       display is set to each RISC OS mode; a real monitor or laptop panel
+       shows only its own modes, and others are scaled. -n (a Pi, the Dev
+       Kit) says it's a real monitor; otherwise a VM's virtual GPU means a
+       window and anything else a real screen (a PC's or Pinebook's panel:
+       it was taken for a window, given made-up timings for every RISC OS
+       mode, and had no list of its own modes in Configure; RISCOSonLinux
+       issue 5). /riscos/real-monitor saying "on" or "off" decides it. */
+    {
+      static const char *vgpu[] = { "virtio_gpu", "bochs-drm", "bochs", "qxl",
+				    "vmwgfx", "cirrus", "cirrus-qemu", "vboxvideo",
+				    "hyperv_drm", "vkms" };
+      char ov[8] = "";
+      int fd = open ("/riscos/real-monitor", O_RDONLY | O_CLOEXEC);
+      if (fd >= 0)
+	{
+	  ssize_t r = read (fd, ov, sizeof ov - 1);
+	  close (fd);
+	  ov[r > 0 ? r : 0] = 0;
+	}
+      if (!strncmp (ov, "on", 2))
+	realmonitor = 1;
+      else if (!strncmp (ov, "off", 3))
+	realmonitor = 0;
+      else if (!realmonitor)
+	{
+	  int window = 0;
+	  for (size_t k = 0; k < sizeof vgpu / sizeof vgpu[0]; k++)
+	    window |= !strcmp (name, vgpu[k]);
+	  realmonitor = name[0] && !window;
+	}
+      fprintf (stderr, "rol-fb: %s (%s)\n", realmonitor ? "a real monitor" : "a window that takes any size",
+	       name[0] ? name : "?");
+    }
     /* (any display with a cursor: a driver without one fails the first
        cursor ioctl, and the pointer is then drawn as before) */
     if (access ("/riscos/no-hw-pointer", F_OK) == 0)
@@ -717,8 +759,13 @@ drm_open (void)
    a VM's window resized): then the next check asks the connectors afresh */
 static int uevent_fd = -1;
 
-static int
-drm_hotplugged (void)
+/* Opened at the start, before RISC OS runs (not at the first check, 2
+   seconds in): a window resized while RISC OS was starting was a hotplug
+   event before the socket was there, so it was never seen, and RISC OS
+   stayed at its start-up size in the bigger window (radrestoration,
+   RISCOSonLinux issue 5) */
+static void
+uevent_open (void)
 {
   if (uevent_fd == -1)
     {
@@ -732,6 +779,12 @@ drm_hotplugged (void)
       if (uevent_fd < 0)
 	uevent_fd = -2;
     }
+}
+
+static int
+drm_hotplugged (void)
+{
+  uevent_open ();
   if (uevent_fd < 0)
     return 0;
   int hit = 0;
@@ -760,7 +813,11 @@ drm_check_resize (void)
 {
   struct drm_mode_modeinfo mode;
   uint32_t conn, crtc;
-  if (drm_fd < 0 || drm_pick_probe (&mode, &conn, &crtc, drm_hotplugged ()))
+  /* the first check asks Linux afresh too: anything before the socket */
+  static int first = 1;
+  int probe = drm_hotplugged () || first;
+  first = 0;
+  if (drm_fd < 0 || drm_pick_probe (&mode, &conn, &crtc, probe))
     return 0;
   if (mode.hdisplay == host_w && mode.vdisplay == host_h)
     return 0;
@@ -2391,6 +2448,14 @@ read_messages (void)
 	    ptr_changed = 1, hwcur_dirty = 1;
 	    break;
 	  }
+	case C_CLOSE_CTL:
+	  if (c.w[1] && !desktop_up)
+	    {
+	      desktop_up = 1;
+	      mode_changed = 1;		/* now match the desktop's mode */
+	      fprintf (stderr, "rol-fb: the desktop has started\n");
+	    }
+	  break;
 	case C_VERSION:
 	  ro_version = c.w[1];
 	  for (int k = 0; k < 256; k++)
@@ -3288,6 +3353,10 @@ write_mdf (void)
     "file_format:1\nmonitor_title:%s\nDPMS_state:0\n", name);
   int written = 0;
   unsigned (*done)[3] = mdf_modes;
+  unsigned pref_w = 0, pref_h = 0;
+  for (uint32_t i = 0; i < c.count_modes && !pref_w; i++)
+    if (modes[i].type & DRM_MODE_TYPE_PREFERRED)
+      pref_w = modes[i].hdisplay, pref_h = modes[i].vdisplay;
   /* the preferred mode first, then the rest in Linux's order */
   for (int pass = 0; pass < 2; pass++)
     for (uint32_t i = 0; i < c.count_modes && n < sizeof buf - 512; i++)
@@ -3311,13 +3380,18 @@ write_mdf (void)
 	done[written][0] = m->hdisplay;
 	done[written][1] = m->vdisplay;
 	done[written][2] = m->vrefresh;
+	/* the monitor's own size is named so in Display Manager's and
+	   Configure's lists ("1366 x 768 (Default)"), so it can be found
+	   again after choosing another (radrestoration, issue 5); every
+	   mode of that size, so they stay one entry */
+	int own = pref_w && m->hdisplay == pref_w && m->vdisplay == pref_h;
 	n += snprintf (buf + n, sizeof buf - n,
-	  "\n# %u x %u, %u Hz%s\nstartmode\nmode_name:%u x %u\nx_res:%u\ny_res:%u\n"
+	  "\n# %u x %u, %u Hz%s\nstartmode\nmode_name:%u x %u%s\nx_res:%u\ny_res:%u\n"
 	  "pixel_rate:%u\nh_timings:%u,%u,0,%u,0,%u\nv_timings:%u,%u,0,%u,0,%u\n"
 	  "sync_pol:%u\nendmode\n",
 	  m->hdisplay, m->vdisplay, m->vrefresh,
 	  m->type & DRM_MODE_TYPE_PREFERRED ? " (the monitor's own)" : "",
-	  m->hdisplay, m->vdisplay, m->hdisplay, m->vdisplay, m->clock,
+	  m->hdisplay, m->vdisplay, own ? " (Default)" : "", m->hdisplay, m->vdisplay, m->clock,
 	  m->hsync_end - m->hsync_start, m->htotal - m->hsync_end, m->hdisplay,
 	  m->hsync_start - m->hdisplay,
 	  m->vsync_end - m->vsync_start, m->vtotal - m->vsync_end, m->vdisplay,
@@ -3507,6 +3581,7 @@ main (int argc, char **argv)
       perror ("rol-fb: socketpair");
       return 1;
     }
+  uevent_open ();
   pid_t self = getpid ();
   pid_t pid = fork ();
   if (pid == 0)
@@ -3565,6 +3640,7 @@ main (int argc, char **argv)
      Configure, or the screen's size (ROL$ScreenWidth/Height, above); only
      later changes of the host's window size ask RISC OS for a new mode) */
   scan_inputs ();
+  desktop_wait_until = now_ms () + 60000;
   mx = fb_w / 2;
   my = fb_h / 2;
 
@@ -3610,7 +3686,8 @@ main (int argc, char **argv)
 	  ov_message (&ovs[i]);
       if (p[1].revents & POLLIN)
 	read_messages ();
-      if (mode_changed && width > 0 && height > 0)
+      if (mode_changed && width > 0 && height > 0
+	  && (desktop_up || now_ms () >= desktop_wait_until))
 	drm_match_mode (width, height);
       for (int i = ninputs - 1; i >= 0; i--)
 	if (p[2 + i].revents & (POLLIN | POLLERR | POLLHUP))

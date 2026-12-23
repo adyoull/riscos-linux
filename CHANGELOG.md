@@ -8,6 +8,34 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The screen at start-up, and real screens on PCs (23 Dec 2026; riscos-support 1.0.0107-1; RISCOSonLinux issue 5, from Rad Restoration)
+
+- **A window resized while RISC OS starts is followed.** rol-fb began
+  listening for Linux's display hotplug events at its first check, two
+  seconds after RISC OS started, so a window resized before then went
+  unnoticed and the desktop came up at the old size, scaled into the
+  bigger window. It now listens from the start, and its first check asks
+  the displays afresh. Tested in a resizable QEMU (GTK) window, resized
+  before Linux started, as rol-fb wrote the start-up mode, and during
+  RISC OS's start-up modes: the desktop came up at the window's size each
+  time (before: at 640 x 480, scaled).
+- **No more jumps at start-up.** In a window, the display was set to each
+  of RISC OS's start-up modes in turn (640 x 256, then 640 x 480, then the
+  desktop's), so the window jumped. Until the desktop starts (SocketKVM's
+  Resize task says so), those modes are now scaled into the window, and
+  the window follows RISC OS's modes from then on (after 60 seconds
+  without a desktop, it follows anyway).
+- **A PC's or Pinebook's own screen is a real monitor.** Only a Pi or the
+  Dev Kit was; anything else was taken for a virtual machine's window,
+  given made-up timings for each RISC OS mode, and Configure had no list
+  of the screen's own modes. Now a virtual GPU (virtio, Bochs, QXL, VMware,
+  Cirrus, VirtualBox, Hyper-V) means a window and anything else a real
+  screen: its own modes are listed, others are scaled to fit.
+  `/riscos/real-monitor` saying `on` or `off` overrides the choice.
+- **The screen's own resolution is marked "(Default)"** in Display
+  Manager's and Configure's lists, so it can be found again after choosing
+  another (Rad Restoration's suggestion).
+
 ### Memory over 4GB (23 Dec 2026; riscos-rom 5.31-48, riscos-support 1.0.0106-1)
 
 - **RISC OS shows and uses all of the memory Linux has free for it**, not
