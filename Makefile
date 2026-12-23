@@ -177,7 +177,8 @@ RECIPES_TARGET ?= x86_64-x32
 LAYERS ?= rpi-extras
 harddisc-full: out/harddisc/HardDisc4
 	cd $(RECIPES_DIR) && ./rr build -t $(RECIPES_TARGET) $(LAYERS)
-	harddisc/combine.sh out/harddisc/HardDisc4 out/harddisc-full/HardDisc4 harddisc/exclude \
+	BASE_NAME=$$(grep -v "^#" harddisc/HD4 | cut -d" " -f1) \
+	  harddisc/combine.sh out/harddisc/HardDisc4 out/harddisc-full/HardDisc4 harddisc/exclude \
 	  $(foreach l,$(LAYERS),$(RECIPES_DIR)/out/$(RECIPES_TARGET)/pkg/$(l)/disc/$(l))
 
 # With make -j, link the programs only after the UnixLib asked for with them.
