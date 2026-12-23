@@ -171,7 +171,8 @@ out/harddisc/HardDisc4: harddisc/HD4 harddisc/fetch.sh harddisc/xattr2comma.py |
 # Not part of all: HardDisc4 with riscos-recipes' disc layers over it, in LAYERS order (their recipes are built
 # first: rr rebuilds only what changed). harddisc/combine.sh: RISC OS Open's HardDisc4 always wins (an application
 # comes from a layer only if none of that name is there; other files only where none is there), and nothing in
-# harddisc/exclude comes from a layer. combine.log beside it says what came from where.
+# harddisc/exclude comes from a layer. combine.log beside it says what came from where, and manifest.tsv each file
+# with its package, version and licence.
 RECIPES_DIR ?= $(abspath ../riscos-recipes)
 RECIPES_TARGET ?= x86_64-x32
 LAYERS ?= rpi-extras
