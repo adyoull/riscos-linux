@@ -28,7 +28,7 @@ file is the map. Paths are from `~/riscos/`; the three repositories are `riscos-
     riscos-crossdev/toolchain/x86_64/unixlib/build.sh -m64; unixlib/build.sh -mx32; unixlib/install.sh all   # rebuild both after a change
     riscos-crossdev/toolchain/x86_64/check-isolation.sh  # the compiler never looks at the host's headers or libraries
     make -C riscos-linux/x86native                        # x86run, demos, bench
-    riscos-linux/x86native/ports/openttd/x86/make-app.sh  # (after build-deps, build-sdl, build-openttd) !OpenTTD
+    riscos-linux/x86native/ports/openttd/x86/make-app.sh  # (after build-openttd, which builds its libraries from riscos-recipes) !OpenTTD
 
 GCC has to be rebuilt after UnixLib's headers are first installed (C++), and again if its patches
 change; `build.sh gcc` does both languages and both ABIs.
