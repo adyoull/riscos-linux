@@ -48,7 +48,7 @@ set -euo pipefail
 : "${ROM:=$TOP/out/rom/RISCOS.IMG}" "${HARDDISC:=$TOP/out/harddisc/HardDisc4}"
 : "${RISC3D:=$HOME/riscos/riscos-risc3d}" "${OUTIMG:=$WORK/riscos-x86_64.img}" "${ROBENCH_NATIVE:=$TOP/robench/out/robench-native}"
 : "${X86RUN:=$TOP/x86native/out/x86run,ff8}" "${OVERLAY:=$TOP/out/x86_64/harddisc}"
-: "${V_ROM:=5.31-47}" "${V_SUPPORT:=1.0.0105-1~x86.1}" "${V_PRINT:=1.0.0090-1~x86.1}"
+: "${V_ROM:=5.31-49}" "${V_SUPPORT:=1.0.0106-1~x86.1}" "${V_PRINT:=1.0.0090-1~x86.1}"
 : "${SITE_URL:=https://adyoull.github.io/riscos-rolpkg}"
 : "${DEBIAN_ROOTFS_URL:=https://github.com/debuerreotype/docker-debian-artifacts/raw/dist-amd64/trixie/slim/oci/blobs/rootfs.tar.gz}"
 FE=$TOP/out/fe/x86_64; ST=$WORK/stage

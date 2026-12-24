@@ -1,7 +1,8 @@
-# The RISC OS for Linux ROM image the test bed runs: file, sha256, URL.
-# RISC OS 5.31-47, as Updates installs it (riscos-rom 5.31-47), built from
-# this repository's riscos-5.31-source branch; attached to the GitHub
-# release rom-5.31-47. tests/run.sh checks what it fixed since 5.29
-# (Timothy Baldwin's prebuilt binary, which this pinned before).
-# rom/fetch.sh downloads it into out/rom/ and checks it.
-RISCOS.IMG 497fc9594faa0c99a6db6d9420de2cfefe5e2f289d0bfadbaca81f21f40586a9 https://github.com/adyoull/riscos-linux/releases/download/rom-5.31-47/RISCOS-5.31-47.IMG
+# The RISC OS for Linux ROM image the test bed runs: file, sha256 (of the
+# image), URL.
+# RISC OS 5.31-49, as Updates installs it: riscos-rolpkg's riscos-rom
+# 5.31-49 package (memory over 4GB, from 5.31-48; OS_Memory 8 answers), built
+# from riscos-5.31-source. tests/run.sh checks what it fixed since 5.29.
+# rom/fetch.sh downloads it (taking the image out of the package) into
+# out/rom/ and checks it.
+RISCOS.IMG 391acda58e6e5733155aa7ba893f457468d6a682716675caf257dc0cb466f6bf https://adyoull.github.io/riscos-rolpkg/pool/riscos-rom_5.31-49_arm64.deb

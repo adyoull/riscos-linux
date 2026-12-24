@@ -84,6 +84,10 @@
 #include <sys/prctl.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#ifdef ROL_BUILTIN_CRYPT
+#include <shadow.h>	/* lckpwdf */
+#include <crypt.h>	/* libcrypt linked in: no perl or chpasswd needed (x86-64 root) */
+#endif
 
 #define DIR_PATH "/riscos/cmd"
 #define TOKEN_IDLE 300		/* seconds a token lasts unused */
@@ -232,6 +236,18 @@ check_password (const char *pw)
   char h[512], t[1200];
   if (!root_hash (h, sizeof h) || strchr (pw, '\n'))
     return 0;
+#ifdef ROL_BUILTIN_CRYPT
+  if (access ("/usr/bin/perl", X_OK))
+    {
+      struct crypt_data *cd = calloc (1, sizeof *cd);
+      const char *c = cd ? crypt_r (pw, h, cd) : NULL;
+      int ok = c && !strcmp (c, h);
+      if (cd)
+	memset (cd, 0, sizeof *cd);
+      free (cd);
+      return ok;
+    }
+#endif
   snprintf (t, sizeof t, "%s\n%s\n", pw, h);
   char *argv[] = { "/usr/bin/perl", "-e",
     "$p=<STDIN>;chomp $p;$h=<STDIN>;chomp $h;exit(crypt($p,$h) eq $h ? 0 : 1)", NULL };
@@ -239,6 +255,85 @@ check_password (const char *pw)
   memset (t, 0, sizeof t);
   return r == 0;
 }
+#ifdef ROL_BUILTIN_CRYPT
+/* No perl or chpasswd (the x86-64 root has no Debian userland): hash with
+   libcrypt (SHA-512) and put it into root's line of /etc/shadow ourselves
+   (written beside it and renamed, so it is never half written) */
+static int
+set_password_builtin (const char *pw, const char *salt)
+{
+  char setting[32], hash[512], buf[65536];
+  snprintf (setting, sizeof setting, "$6$%s$", salt);
+  struct crypt_data *cd = calloc (1, sizeof *cd);
+  const char *c = cd ? crypt_r (pw, setting, cd) : NULL;
+  if (!c || strncmp (c, "$6$", 3) || strlen (c) >= sizeof hash)
+    {
+      free (cd);
+      return -1;
+    }
+  strcpy (hash, c);
+  memset (cd, 0, sizeof *cd);
+  free (cd);
+  /* as passwd and chpasswd do: shadow's lock held while it's rewritten,
+     and the new file with the old one's owner, group and mode (Debian's
+     is root:shadow 0640) */
+  if (lckpwdf ())
+    return -1;
+  size_t n = 0;
+  struct stat st = { .st_uid = 0, .st_gid = 0, .st_mode = 0600 };
+  FILE *f = fopen ("/etc/shadow", "re");
+  if (f)
+    {
+      if (fstat (fileno (f), &st))
+        st.st_mode = 0600;
+      n = fread (buf, 1, sizeof buf - 1, f);
+      fclose (f);
+    }
+  buf[n] = 0;
+  char *r = !strncmp (buf, "root:", 5) ? buf : strstr (buf, "\nroot:");
+  int out = open ("/etc/shadow.rol", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (out < 0)
+    {
+      ulckpwdf ();
+      return -1;
+    }
+  if (fchown (out, st.st_uid, st.st_gid) || fchmod (out, st.st_mode & 07777)) { }
+  FILE *o = fdopen (out, "w");
+  if (!o)
+    {
+      close (out);
+      unlink ("/etc/shadow.rol");
+      ulckpwdf ();
+      return -1;
+    }
+  int ok;
+  if (r)
+    {
+      if (*r == '\n')
+	r++;
+      char *rest = strchr (r + 5, ':');
+      if (!rest)
+	rest = r + strlen (r);
+      ok = fwrite (buf, 1, (size_t) (r + 5 - buf), o) == (size_t) (r + 5 - buf)
+	   && fputs (hash, o) >= 0 && fputs (rest, o) >= 0;
+    }
+  else
+    ok = fputs (buf, o) >= 0 && (n == 0 || buf[n - 1] == '\n' || fputc ('\n', o) >= 0)
+	 && fprintf (o, "root:%s:19000:0:99999:7:::\n", hash) > 0;
+  ok = ok && !fflush (o) && !fsync (out);
+  ok = !fclose (o) && ok;
+  memset (hash, 0, sizeof hash);
+  memset (buf, 0, sizeof buf);
+  if (ok && !rename ("/etc/shadow.rol", "/etc/shadow"))
+    {
+      ulckpwdf ();
+      return 0;
+    }
+  unlink ("/etc/shadow.rol");
+  ulckpwdf ();
+  return -1;
+}
+#endif
 static int
 set_password (const char *pw)
 {
@@ -256,6 +351,10 @@ set_password (const char *pw)
   for (int i = 0; i < 16; i++)
     salt[i] = sc[b[i] & 63];
   salt[16] = 0;
+#ifdef ROL_BUILTIN_CRYPT
+  if (access ("/usr/bin/perl", X_OK))
+    return set_password_builtin (pw, salt);
+#endif
   snprintf (t, sizeof t, "%s\n%s\n", pw, salt);
   char *argv[] = { "/usr/bin/perl", "-e",
     "$p=<STDIN>;chomp $p;$s=<STDIN>;chomp $s;$h=crypt($p,'$6$'.$s.'$');"

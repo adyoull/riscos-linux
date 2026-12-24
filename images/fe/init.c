@@ -36,7 +36,8 @@ static void splash (const char *what);
 static char fat_dev[96];
 static pid_t fat_logs_pid;	/* the child copying the logs to the FAT partition */
 
-/* "Raspberry Pi 5 Model B Rev 1.0" etc., or "" (a VM) */
+/* "Raspberry Pi 5 Model B Rev 1.0" etc., the PC's DMI vendor and product
+   name, or "" (a VM without either) */
 static char model[128];
 
 /* The serial console for messages: ttyAMA0 (a Pi's UART) unless the kernel
@@ -89,7 +90,25 @@ read_model (void)
       ssize_t n = read (fd, model, sizeof model - 1);
       model[n > 0 ? n : 0] = 0;
       close (fd);
+      return;
     }
+  /* no device tree: a PC (or a VM with DMI): "vendor product" */
+  char v[64] = "", pn[64] = "";
+  static const char *const f[] = { "/sys/class/dmi/id/sys_vendor",
+				   "/sys/class/dmi/id/product_name" };
+  char *o[] = { v, pn };
+  for (int i = 0; i < 2; i++)
+    {
+      fd = open (f[i], O_RDONLY | O_CLOEXEC);
+      if (fd < 0)
+	continue;
+      ssize_t n = read (fd, o[i], 63);
+      close (fd);
+      o[i][n > 0 ? n : 0] = 0;
+      o[i][strcspn (o[i], "\r\n")] = 0;
+    }
+  if (v[0] || pn[0])
+    snprintf (model, sizeof model, "%s%s%s", v, v[0] && pn[0] ? " " : "", pn);
 }
 
 /* ROL$VideoCore in RISC OS: 1 on a Pi whose VideoCore decodes H.264 for
@@ -2101,7 +2120,8 @@ out:
 /* RISC OS's RAM: what Linux has free for it (MemAvailable, less some for
    Linux itself to go on working: its screen, sound and network programs,
    files it caches, and QEMU's code buffer when RISC OS isn't native), up
-   to 4095MB, as ROL_RAMSIZE_MB for the HAL. *Fx 0 and the Task Manager
+   to 64GB (RISC OS 5.31-48 and later use it all; an older ROM stops at
+   4095MB itself), as ROL_RAMSIZE_MB for the HAL. *Fx 0 and the Task Manager
    show it; without it the kernel says 3GB whatever the machine has. */
 static void
 set_ram_size (int native)
@@ -2118,9 +2138,23 @@ set_ram_size (int native)
   if (!m)
     return;
   long long kb = strtoll (m + 13, NULL, 10);
-  long long mb = kb / 1024 - (native ? 160 : 400);
-  if (mb > 4095)
-    mb = 4095;
+  /* the size in MB can be set: /riscos/ramsize (the number alone) */
+  long long set = 0;
+  {
+    char rb[16];
+    int rfd = open ("/riscos/ramsize", O_RDONLY | O_CLOEXEC);
+    ssize_t rn = rfd >= 0 ? read (rfd, rb, sizeof rb - 1) : -1;
+    if (rfd >= 0)
+      close (rfd);
+    if (rn > 0)
+      {
+	rb[rn] = 0;
+	set = strtoll (rb, NULL, 10);
+      }
+  }
+  long long mb = set > 0 ? set : kb / 1024 - (native ? 160 : 400);
+  if (mb > 65535)
+    mb = 65535;
   if (mb < 64)
     mb = 64;
   char v[16];

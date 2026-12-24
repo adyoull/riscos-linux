@@ -89,13 +89,16 @@ ARCH ?= arm64
 FE_CC_arm64 = aarch64-linux-gnu-gcc
 FE_CC_x86_64 = gcc
 FE_CC ?= $(FE_CC_$(ARCH))
+# x86-64: rol-cmd hashes passwords with libcrypt itself (no perl/chpasswd in that root)
+FE_CRYPT_x86_64 = -DROL_BUILTIN_CRYPT
+FE_LIBS_x86_64 = -lcrypt
 FE_SRC = $(wildcard images/fe/*.c)
 FE_BIN = $(patsubst images/fe/%.c,out/fe/$(ARCH)/%,$(FE_SRC))
 fe: $(FE_BIN)
 out/fe/$(ARCH)/%: images/fe/%.c images/fe/linux2ro.h
 	@test -n "$(FE_CC)" || { echo "unknown ARCH=$(ARCH) (arm64 or x86_64)"; exit 1; }
 	mkdir -p $(@D)
-	$(FE_CC) -O2 -static -Wall -Wextra -o $@ $<
+	$(FE_CC) -O2 -static -Wall -Wextra $(FE_CRYPT_$(ARCH)) -o $@ $< $(FE_LIBS_$(ARCH))
 .PHONY: fe
 
 # The x86-64 image (images/mkimage-x86_64.sh: Debian's kernel, BIOS and UEFI) and a VM to boot it. One image for both:
