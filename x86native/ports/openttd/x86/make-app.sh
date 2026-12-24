@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes work/app-$ABIDIR/!OpenTTD: the application folder for the x86-64 RISC OS image (copy it into the
-# folder shared with the VM, HOST_SHARE, or onto the disc, and double-click). Usage: ABI=-m64 x86/make-app.sh
+# folder shared with the VM, HOST_SHARE, or onto the disc, and double-click). Usage: x86/make-app.sh
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 "$HERE/fetch-upstream.sh"

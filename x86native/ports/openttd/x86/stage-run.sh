@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stage OpenTTD (stripped) and OpenGFX into work/run-$ABIDIR, to share into the test VM (HOST_SHARE).
-# The program is executable (IXFS gives it type &FE6, run by x86run). Usage: ABI=-m64 x86/stage-run.sh
+# The program is executable (IXFS gives it type &FE6, run by x86run). Usage: x86/stage-run.sh
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 "$HERE/fetch-upstream.sh"

@@ -1,6 +1,7 @@
 #!/bin/bash
 # OpenTTD 16.0 with upstream's RISC OS patches (those that make sense on x86, plus x86/patches/*.patch),
-# for x86_64-unknown-riscos. Run build-deps.sh and build-sdl.sh first. Usage: ABI=-m64 x86/build-openttd.sh
+# for x86_64-unknown-riscos (x32). The libraries come from riscos-recipes, built here if they are not up to date.
+# Usage: x86/build-openttd.sh
 # What is left out of upstream's series, and why: patches/skipped-upstream.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
@@ -8,6 +9,7 @@ V=16.0
 SRC=$WORK/openttd-$V-$ABIDIR
 SKIP=$(grep -E '^[0-9]+ ' "$HERE/patches/skipped-upstream" | cut -d' ' -f1 | tr '\n' ' ')
 "$HERE/fetch-upstream.sh"
+TOOLCHAIN=$X86_TOOLCHAIN "$RECIPES/rr" build zlib xz lzo libpng sdl2
 if [ ! -d "$SRC" ]; then
   tarball=$(fetch openttd-$V.tar.gz)
   rm -rf "$WORK/OpenTTD-$V"; tar xzf "$tarball" -C "$WORK"; mv "$WORK/OpenTTD-$V" "$SRC"

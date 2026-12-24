@@ -3,18 +3,17 @@
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PORT=$(cd "$HERE/.." && pwd)
 : "${X86_TOOLCHAIN:=$HOME/riscos/riscos-crossdev/toolchain/env-x86_64}"
-: "${ABI:=-m64}"                              # -m64 (the target) or -mx32
-case $ABI in -m64) ABIDIR=m64;; -mx32) ABIDIR=x32;; *) echo "ABI?" >&2; exit 1;; esac
+ABI=-mx32; ABIDIR=x32                         # x32, as all RISC OS-side code is, and the libraries' recipes
+: "${RECIPES:=$HOME/riscos/riscos-recipes}"  # zlib, xz, LZO, libpng and SDL 2 are built there
 : "${WORK:=$PORT/work}"
 : "${UP:=$WORK/upstream}"        # adyoull/riscos-openttd at the commit in UPSTREAM (fetch-upstream.sh)
 : "${DL:=$WORK/dl}"
-: "${STAGE:=$WORK/stage-$ABIDIR}"
+: "${STAGE:=$RECIPES/out/x86_64-x32/stage}"
 : "${JOBS:=$(nproc)}"
 T=x86_64-unknown-riscos
 CROSS=$X86_TOOLCHAIN/bin/$T-
 export PATH=$X86_TOOLCHAIN/bin:$PATH
-LIB_CFLAGS="-O2 $ABI -ffile-prefix-map=$WORK=work"
-export HERE PORT UP X86_TOOLCHAIN ABI ABIDIR WORK DL STAGE JOBS T CROSS LIB_CFLAGS
+export HERE PORT UP X86_TOOLCHAIN ABI ABIDIR WORK DL STAGE JOBS T CROSS RECIPES
 
 # fetch FILE: from $UP/build/SOURCES, or ours (x86/SOURCES); checked, in $DL. Prints the path.
 fetch() {
