@@ -8,9 +8,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:=$HERE/../out/rom}"
 read -r name sum url < <(grep -v '^#' "$HERE/ROM")
 mkdir -p "$OUT"
+rm -f "$OUT/$name.part"      # left by a download that failed
 if [ -n "${ROL_ROM_FILE:-}" ]; then
   cp "$ROL_ROM_FILE" "$OUT/$name.part"
-elif [ ! -s "$OUT/$name" ]; then
+elif ! echo "$sum  $OUT/$name" | sha256sum -c --status 2>/dev/null; then   # missing, or another version's
   curl -fsSL --retry 3 -o "$OUT/$name.part" "$url"
 fi
 [ -f "$OUT/$name.part" ] && mv "$OUT/$name.part" "$OUT/$name"
