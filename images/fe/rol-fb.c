@@ -2641,6 +2641,11 @@ sample_thread (int tid)
 		   " r0 %08x r1 %08x r2 %08x r3 %08x [%08x %08x]\n",
 		   r[15], r[14], r[13], r[16], r[0], r[1], r[2], r[3], code[0], code[1]);
 	}
+      /* (it has to be stopped for PTRACE_DETACH. A running thread stays
+	 traced, and then the kernel doesn't say that RISC OS has gone until
+	 that thread is waited for too, so the last look leaves it stopped) */
+      if (i == 11)
+	break;
       ptrace (PTRACE_CONT, tid, 0, 0);
       struct timespec t = { 0, 40000000 };
       nanosleep (&t, 0);
