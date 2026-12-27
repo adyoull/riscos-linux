@@ -8,6 +8,37 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Configure's NativeSupport plug-in redesigned (27 Dec 2026; riscos-harddisc 1.0.0090-1)
+
+The owner found 1.0.0089-1's window ugly (rows of white text boxes, a
+typed-name field, a "Programs started" panel). NativeApps 1.01 is laid out
+as Configure's own Boot plug-in's "Run at startup" / "Boot at startup"
+windows:
+
+- A Templates file (`!NativeApps.Templates`, made by
+  `harddisc/extras/NativeApps-icon/mktemplates.py`): the dialogue with a
+  sunken frame, Remove selection, Select all, Clear selection, Cancel and
+  Set (the default action, R6) down the right in BootSetup's sizes and
+  spacing, and one line under the frame ("Programs here run more slowly if
+  they use privileged instructions often"); and a pane opened nested in
+  the frame.
+- The pane shows each program as the Filer does (large icons: the
+  application's own sprite if the Filer has seen it, else the generic
+  application or program sprite). SELECT selects one, ADJUST adds to or
+  takes from the selection, a click on nothing clears it. Programs are
+  added by dragging them in from the Filer; the typed name is gone.
+- Names programs added themselves (in NativeSupport$LeaveApps, not in the
+  list) are in the pane shaded, and can't be removed there.
+- Interactive help for every part; Return is Set, Escape closes. The
+  recent programs are left to `*NativeSupport Programs` (named in the
+  window's help and !Help).
+- Tested in the native test VM (5.31-58): three applications dragged in,
+  one selected and one added with ADJUST, Remove selection, Set with
+  ADJUST, one more dragged in and Cancel with ADJUST (back to the saved
+  list), Set, `*Show NativeSupport$LeaveApps` (the program-named !Demo
+  kept), the list and its sprites after a restart; beside Boot's window
+  (`ns56b-side-by-side-boot.png`).
+
 ### Programs left unpatched: NativeSupport 0.56, NativeSupport$LeaveApps and a Configure plug-in (27 Dec 2026; riscos-support 1.0.0109-1, riscos-harddisc 1.0.0089-1)
 
 RPCEmu 2.0.0.98's emulated machine stopped at "Starting DHCP" on RISC OS

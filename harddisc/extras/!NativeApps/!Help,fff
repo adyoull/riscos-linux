@@ -1,4 +1,4 @@
-NativeSupport 1.00 (Configure plug-in)
+NativeSupport 1.01 (Configure plug-in)
 ======================================
 
 Which programs NativeSupport leaves unpatched, from Configure.
@@ -21,20 +21,26 @@ does it then. That is slower, so leave only programs that need it, not
 everything: a program that uses them often (in a loop) runs more slowly.
 
 The window
-  The list    the programs left unpatched. Click one, then Remove to take
-              it out.
-  Add         drag an application (!RPCEmu) or a program onto the window,
-              or type its name and click Add (or press Return). A program
-              file called !RunImage dragged in adds its application.
-  Programs started   what NativeSupport did to the last programs started
-              (*NativeSupport Programs): the words patched in each, or
-              that it was left. "Hangs on RISC OS on Linux, fine on a Pi"
-              starts here: a program with words patched that it doesn't
-              expect is the one to try leaving.
+  The pane    the programs left unpatched, as the Filer shows them (each
+              application's own icon if the Filer has seen it). Shaded
+              ones named themselves in their own !Run (see below): they
+              are left too, and aren't removed here.
+  Add         drag an application (!RPCEmu) or a program into the window
+              from the Filer. A program file called !RunImage adds its
+              application.
+  Select      click SELECT on a program to select it, ADJUST to add it to
+              the selection or take it out; Select all, Clear selection.
+  Remove selection   takes the selected programs out of the list.
   Set         saves the list and uses it at once; the programs named are
               left from their next start (one running now is as it was).
-              Adjust-click keeps the window open.
-  Cancel      closes the window; Adjust-click puts back the list as saved.
+              ADJUST keeps the window open. Return does the same as Set.
+  Cancel      closes the window without changing anything; ADJUST puts
+              back the list as it was saved. Escape closes the window.
+  What NativeSupport did to the last programs started is listed by
+  *NativeSupport Programs (the words patched in each, or that it was
+  left). "Hangs on RISC OS on Linux, fine on a Pi" starts there: a program
+  with words patched that it doesn't expect is the one to try leaving.
+  Interactive help (!Help) describes each part of the window.
 
 How a program is named
   By the command that starts it (its file name, as *Run or the Filer gave
@@ -64,7 +70,7 @@ For a program's own !Run
     Set MyApp$NSLeft 1
 
   (An empty name, from a leading comma, is ignored.) This window shows such
-  names on its note line and keeps them when you click Set.
+  names shaded and keeps them when you click Set.
 
 *NativeSupport Programs lists the last 16 programs started; *NativeSupport
 shows the same at the end of everything else. With NativeSupport$Debug

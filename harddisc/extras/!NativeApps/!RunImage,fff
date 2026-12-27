@@ -7,35 +7,41 @@ REM machine's modules), so programs can be named in NativeSupport$LeaveApps
 REM to be left as they are. The list is kept in
 REM <Choices$Write>.NativeSupport.LeaveApps (an Obey file, which
 REM riscos-support's NativeBoot runs at start-up) and set at once on Set.
+REM The window is laid out as Configure's Boot plug-in's "Run at startup"
+REM (Templates, from harddisc/extras/NativeApps-icon/mktemplates.py): the
+REM programs as large icons in a pane, applications dragged in from the
+REM Filer, the buttons down the right.
 REM Copyright (c) 2026 Andrew Youll. MIT licence.
 ON ERROR ERROR EXT 0,REPORT$+" (line "+STR$ERL+")"
-DIM blk% 4096, ind% 8192
-NR%=10 : NP%=5
-DIM ic%(40), shown$(40), name$(NR%), old$(NR%+1), prog$(NP%)
-indp%=0 : task%=0 : win%=0 : quit%=FALSE : n%=0 : nold%=0 : sel%=0
-hold%=0 : title$="NativeSupport" : var$="NativeSupport$LeaveApps"
+DIM blk% 4096, ind% 4096, tbuf% 2048, tname% 16
+NR%=10 : NX%=20
+DIM name$(NR%), old$(NR%+1), sel%(NX%), item$(NX%), fixed%(NX%), itic%(NX%)
+DIM itxt%(NX%), ival%(NX%)
+FOR k%=0 TO NX% : itxt%(k%)=ind%+2048+k%*40 : ival%(k%)=ind%+2048+(NX%+1)*40+k%*16 : NEXT
+task%=0 : win%=0 : pane%=0 : quit%=FALSE : n%=0 : nold%=0 : ni%=0 : nic%=0
+title$="NativeSupport" : var$="NativeSupport$LeaveApps"
 choices$="<Choices$Write>.NativeSupport"
-REM messages wanted (Quit always comes): DataLoad
-DIM msgs% 8 : msgs%!0=3 : msgs%!4=0
+CW%=240 : CH%=136
+REM messages wanted (Quit always comes): DataLoad, HelpRequest
+DIM msgs% 12 : msgs%!0=3 : msgs%!4=&502 : msgs%!8=0
 SYS "Wimp_Initialise",380,&4B534154,title$,msgs% TO ,task%
-PROCwindow
+PROCtemplates
 PROCload
-PROCstatus
 PROCopen
 ON ERROR PROCerror
 REPEAT
-  SYS "OS_ReadMonotonicTime" TO t%
-  SYS "Wimp_PollIdle",&3830,blk%,t%+300 TO reason%
+  SYS "Wimp_Poll",&3831,blk% TO reason%
   CASE reason% OF
-    WHEN 0 : PROCstatus
+    WHEN 1 : PROCredraw
     WHEN 2 : SYS "Wimp_OpenWindow",,blk%
-    WHEN 3 : quit%=TRUE
+    WHEN 3 : IF blk%!0=win% THEN quit%=TRUE
     WHEN 6 : PROCclick(blk%!8,blk%!12,blk%!16)
-    WHEN 8 : PROCkey(blk%!4,blk%!24)
+    WHEN 8 : PROCkey(blk%!24)
     WHEN 17,18
       CASE blk%!16 OF
         WHEN 0 : quit%=TRUE
         WHEN 3 : PROCdataload
+        WHEN &502 : PROChelp
       ENDCASE
   ENDCASE
 UNTIL quit%
@@ -45,199 +51,74 @@ END
 DEF PROCerror
 LOCAL e%
 e%=blk%+3000
-!e%=0 : $(e%+4)=REPORT$+" (line "+STR$ERL+")"+CHR$0
-SYS "Wimp_ReportError",e%,%10011,title$ TO ,r%
-IF r%=2 THEN SYS "Wimp_CloseDown",task%,&4B534154 : END
+!e%=0 : $(e%+4)=REPORT$+CHR$0
+SYS "Wimp_ReportError",e%,%10001,title$
 ENDPROC
 
-REM --- the window ------------------------------------------------------
-
-DEF FNstr(s$,len%)
-LOCAL p%
-p%=ind%+indp%
-IF len%<LEN(s$)+1 THEN len%=LEN(s$)+1
-$p%=s$
-indp%+=(len%+3) AND NOT 3
-=p%
-
-DEF FNicon(x0%,y0%,x1%,y1%,fl%,t$,v$,len%)
-LOCAL i%
-blk%!0=win% : blk%!4=x0% : blk%!8=y0% : blk%!12=x1% : blk%!16=y1%
-blk%!20=fl%
-IF len%<LEN(t$)+1 THEN len%=LEN(t$)+1
-blk%!24=FNstr(t$,len%)
-IF v$="" THEN blk%!28=-1 ELSE blk%!28=FNstr(v$,0)
-blk%!32=len%
-SYS "Wimp_CreateIcon",,blk% TO i%
-=i%
-
-REM a line of text, left-justified
-DEF FNtextline(x0%,x1%,y%,t$,len%)
-=FNicon(x0%,y%-44,x1%,y%,&17000111,t$,"",len%)
-
-DEF FNwritable(x0%,x1%,y%,len%,v$)
-IF v$="" THEN v$="Ktar;Pptr_write" ELSE v$+=";Ktar;Pptr_write"
-=FNicon(x0%,y%-52,x1%,y%,&0700F13D,"",v$,len%)
-
-DEF FNdisplay(x0%,x1%,y%)
-=FNicon(x0%,y%-52,x1%,y%,&17000135,"","R2",120)
-
-REM a row of the list: clicked to choose it (selected: highlighted)
-DEF FNrow(x0%,x1%,y%)
-=FNicon(x0%,y%-48,x1%,y%,&07003135,"","",48)
-
-DEF FNbutton(x0%,x1%,y%,t$,def%)
-IF def% THEN =FNicon(x0%,y%-68,x1%,y%,&1700313D,t$,"R6,3",0)
-=FNicon(x0%,y%-60,x1%,y%-8,&1700313D,t$,"R5,3",0)
-
-REM a group box headed T$ from TOP% down (made first, so it's under the
-REM icons in it; PROCgroup_end sets its bottom)
-DEF FNgroup(top%,t$)
-LOCAL i%,j%
-i%=FNicon(16,top%-100,W%-16,top%,&1700011D,"","R4",0)
-j%=FNicon(48,top%-24,48+LEN(t$)*16+24,top%+24,&17000139,t$,"",0)
-=i%
-
-DEF PROCgroup_end(i%,top%,bot%)
-SYS "Wimp_ResizeIcon",win%,i%,16,bot%,W%-16,top%
+REM (both windows are redrawn by the Wimp; this only answers a request)
+DEF PROCredraw
+LOCAL more%
+SYS "Wimp_RedrawWindow",,blk% TO more%
+WHILE more% : SYS "Wimp_GetRectangle",,blk% TO more% : ENDWHILE
 ENDPROC
 
-DEF PROCwindow
-LOCAL b%,y%,top%,L%,R%,k%,g%,lt%
-W%=1040 : L%=40 : R%=W%-40
-b%=blk%+1024
-b%!0=0 : b%!4=0 : b%!8=W% : b%!12=1000
-b%!16=0 : b%!20=0 : b%!24=-1
-b%!28=&87000012
-b%?32=7 : b%?33=2 : b%?34=7 : b%?35=1 : b%?36=3 : b%?37=1 : b%?38=12 : b%?39=0
-b%!40=0 : b%!44=-1400 : b%!48=W% : b%!52=0
-b%!56=&13D : b%!60=0 : b%!64=1 : b%!68=0
-b%!72=FNstr(title$,0) : b%!76=-1 : b%!80=14
-b%!84=0
-SYS "Wimp_CreateWindow",,b% TO win%
+REM --- the windows (Templates) --------------------------------------------
 
-REM the programs left unpatched
-y%=-40 : top%=y%+16 : g%=FNgroup(top%,"Programs left unpatched")
-y%-=36
-k%=FNtextline(L%,R%,y%,"NativeSupport doesn't patch these programs' code when they start.",0)
-y%-=48
-lt%=y%+4
-FOR k%=1 TO NR%
-  ic%(k%)=FNrow(L%,L%+560,y%)
-  y%-=48
-NEXT
-REM beside the list: Remove; under it: a name and Add
-ic%(13)=FNbutton(L%+590,R%,lt%,"Remove",FALSE)
-k%=FNtextline(L%+590,R%,lt%-88,"Drag an application",0)
-k%=FNtextline(L%+590,R%,lt%-132,"or a program here,",0)
-k%=FNtextline(L%+590,R%,lt%-176,"or type its name",0)
-k%=FNtextline(L%+590,R%,lt%-220,"below and click Add.",0)
-y%-=20
-ic%(11)=FNwritable(L%,L%+560,y%,40,"A~ ,<>|""")
-ic%(12)=FNbutton(L%+590,R%,y%+4,"Add",FALSE)
-y%-=68
-ic%(14)=FNtextline(L%,R%,y%,"They still work, but run more slowly if they use privileged",0)
-y%-=40
-ic%(15)=FNtextline(L%,R%,y%,"instructions often (each one is then done when the processor traps it).",0)
-y%-=40
-ic%(16)=FNtextline(L%,R%,y%,"",120)
-y%-=60
-PROCgroup_end(g%,top%,y%)
+DEF FNtemplate(n$)
+LOCAL h%
+$tname%=n$
+SYS "Wimp_LoadTemplate",,tbuf%,indp%,ind%+2048,-1,tname%,0 TO ,,indp%
+SYS "Wimp_CreateWindow",,tbuf% TO h%
+=h%
 
-REM what NativeSupport did
-y%-=56 : top%=y%+16 : g%=FNgroup(top%,"Programs started (*NativeSupport Programs)")
-y%-=40
-FOR k%=1 TO NP%
-  ic%(20+k%)=FNdisplay(L%,R%,y%)
-  y%-=56
-NEXT
-y%-=16
-PROCgroup_end(g%,top%,y%)
-
-REM buttons
-y%-=24
-ic%(18)=FNbutton(W%-460,W%-260,y%,"Cancel",FALSE)
-ic%(19)=FNbutton(W%-240,W%-24,y%,"Set",TRUE)
-H%=-(y%-84)
-ext%=b%+2000
-ext%!0=0 : ext%!4=-H% : ext%!8=W% : ext%!12=0
-SYS "Wimp_SetExtent",win%,ext%
+DEF PROCtemplates
+indp%=ind%
+SYS "Wimp_OpenTemplate",,"<NativeApps$Dir>.Templates"
+win%=FNtemplate("main")
+pane%=FNtemplate("pane")
+SYS "Wimp_CloseTemplate"
+REM the sunken frame the pane sits in (icon 0), in the main window's
+REM work area
+blk%!0=win% : blk%!4=0
+SYS "Wimp_GetIconState",,blk%
+fx0%=blk%!8+4 : fy0%=blk%!12+4 : fx1%=blk%!16-4 : fy1%=blk%!20-4
 ENDPROC
 
 DEF PROCopen
-LOCAL b%,sw%,sh%,x%,y%,a$,i%
+LOCAL b%,sw%,sh%,x%,y%,a$,i%,w%,h%
+b%=blk%
+!b%=win% : SYS "Wimp_GetWindowState",,b%
+w%=b%!12-b%!4 : h%=b%!16-b%!8
 SYS "OS_ReadModeVariable",-1,11 TO ,,sw%
 SYS "OS_ReadModeVariable",-1,12 TO ,,sh%
 SYS "OS_ReadModeVariable",-1,4 TO ,,ex%
 SYS "OS_ReadModeVariable",-1,5 TO ,,ey%
 sw%=(sw%+1)<<ex% : sh%=(sh%+1)<<ey%
-x%=(sw%-W%)DIV2 : y%=(sh%+H%)DIV2
-IF y%>sh%-48 THEN y%=sh%-48
+x%=(sw%-w%)DIV2 : y%=(sh%+h%)DIV2
 REM Configure starts plug-ins with "-openat x y"
 SYS "OS_GetEnv" TO a$
 i%=INSTR(a$,"-openat ")
 IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
-b%=blk%
-b%!0=win% : b%!4=x% : b%!8=y%-H% : b%!12=x%+W% : b%!16=y%
+b%!0=win% : b%!4=x% : b%!8=y%-h% : b%!12=x%+w% : b%!16=y%
 b%!20=0 : b%!24=0 : b%!28=-1
 SYS "Wimp_OpenWindow",,b%
+PROCpane_open
+REM the caret (hidden) in the window, for Return and Escape
+SYS "Wimp_SetCaretPosition",win%,-1,0,0,1<<25,0
 ENDPROC
 
-REM --- icons --------------------------------------------------------------
-
-DEF FNtext(i%)
-LOCAL p%,s$
-blk%!0=win% : blk%!4=i%
-SYS "Wimp_GetIconState",,blk%
-p%=blk%!28
-WHILE ?p%>=32 : s$+=CHR$?p% : p%+=1 : ENDWHILE
-=s$
-
-DEF PROCsettext(i%,s$)
-LOCAL p%,n%
-blk%!0=win% : blk%!4=i%
-SYS "Wimp_GetIconState",,blk%
-p%=blk%!28 : n%=blk%!36
-s$=LEFT$(s$,n%-1)
-$p%=s$ : p%?LEN(s$)=0
-blk%!0=win% : blk%!4=i% : blk%!8=0 : blk%!12=0
-SYS "Wimp_SetIconState",,blk%
-REM keep the caret in the field
-SYS "Wimp_GetCaretPosition",,blk%+64
-IF blk%!64=win% AND blk%!68=i% THEN SYS "Wimp_SetCaretPosition",win%,i%,-1,-1,-1,LEN(s$)
-ENDPROC
-
-DEF PROCflag(i%,bit%,on%)
-blk%!0=win% : blk%!4=i%
-IF on% THEN blk%!8=bit% ELSE blk%!8=0
-blk%!12=bit%
-SYS "Wimp_SetIconState",,blk%
-ENDPROC
-
-DEF PROCselect(i%,on%) : PROCflag(i%,&200000,on%) : ENDPROC
-DEF PROCfade(i%,on%) : PROCflag(i%,&400000,on%) : ENDPROC
-
-DEF PROCshow(n%,s$)
-IF s$=shown$(n%) THEN ENDPROC
-shown$(n%)=s$
-PROCsettext(ic%(n%),s$)
-ENDPROC
-
-REM a message on the note line for a few seconds
-DEF PROCnote(s$)
-PROCshow(16,s$)
-SYS "OS_ReadMonotonicTime" TO hold%
-hold%+=800
-ENDPROC
-
-REM the list as it is in the window
-DEF PROClist
-LOCAL k%
-FOR k%=1 TO NR%
-  IF k%<=n% THEN PROCsettext(ic%(k%),name$(k%)) ELSE PROCsettext(ic%(k%),"")
-  PROCselect(ic%(k%),k%=sel%)
-NEXT
-PROCfade(ic%(13),sel%=0)
+REM the pane, nested in the main window over the frame (its edges follow
+REM the main window's work area, so it moves with it)
+DEF PROCpane_open
+LOCAL b%,ox%,oy%
+b%=blk%+200
+!b%=win% : SYS "Wimp_GetWindowState",,b%
+ox%=b%!4-b%!20 : oy%=b%!16-b%!24
+b%=blk%
+!b%=pane% : SYS "Wimp_GetWindowState",,b%
+b%!4=ox%+fx0% : b%!8=oy%+fy0% : b%!12=ox%+fx1%-40 : b%!16=oy%+fy1%
+b%!28=-1
+SYS "Wimp_OpenWindow",,b%,&4B534154,win%,0
 ENDPROC
 
 REM --- names --------------------------------------------------------------
@@ -260,6 +141,138 @@ WHILE LEFT$(s$,1)=" " : s$=MID$(s$,2) : ENDWHILE
 WHILE RIGHT$(s$,1)=" " : s$=LEFT$(s$,LEN(s$)-1) : ENDWHILE
 =s$
 
+REM the sprite for a name: an application's own (as the Filer shows it,
+REM if the Filer has seen it), else the generic application or program one
+DEF FNsprite(s$)
+LOCAL f%,leaf$
+leaf$=s$
+WHILE INSTR(leaf$,".") : leaf$=MID$(leaf$,INSTR(leaf$,".")+1) : ENDWHILE
+IF FNlower(leaf$)="!runimage" AND LEN(s$)>10 THEN
+  leaf$=LEFT$(s$,LEN(s$)-10)
+  WHILE INSTR(leaf$,".") : leaf$=MID$(leaf$,INSTR(leaf$,".")+1) : ENDWHILE
+ENDIF
+leaf$=FNlower(leaf$)
+IF LEFT$(leaf$,1)<>"!" THEN
+  SYS "XWimp_SpriteOp",40,,"!"+leaf$ TO ;f%
+  IF (f% AND 1)=0 THEN ="!"+leaf$
+  ="file_ff8"
+ENDIF
+SYS "XWimp_SpriteOp",40,,leaf$ TO ;f%
+IF f% AND 1 THEN ="application"
+=leaf$
+
+REM --- the pane's icons ---------------------------------------------------
+
+REM the items: the list's names, then those programs named themselves
+REM (in NativeSupport$LeaveApps but not in the list: shaded, not removed)
+DEF PROCitems
+LOCAL k%,v$,i%,s$
+ni%=0
+IF n% THEN FOR k%=1 TO n% : ni%+=1 : item$(ni%)=name$(k%) : fixed%(ni%)=FALSE : NEXT
+v$=FNvar(var$)
+WHILE v$<>"" AND ni%<NX%
+  i%=INSTR(v$+",",",")
+  s$=FNtrim(LEFT$(v$,i%-1)) : v$=MID$(v$,i%+1)
+  IF s$<>"" THEN
+    IF FNfind(s$)=0 AND FNitem(s$)=0 THEN ni%+=1 : item$(ni%)=s$ : fixed%(ni%)=TRUE
+  ENDIF
+ENDWHILE
+ENDPROC
+
+DEF FNitem(s$)
+LOCAL k%
+IF ni%=0 THEN =0
+FOR k%=1 TO ni% : IF FNkey(item$(k%))=FNkey(s$) THEN =k%
+NEXT
+=0
+
+REM the pane's icons made again from the items, as the Filer's large
+REM icons: left to right, as many to a row as fit
+DEF PROClayout
+LOCAL k%,cols%,x%,y%,fl%,b%,rows%,vh%,pw%
+IF nic% THEN
+  FOR k%=1 TO nic% : blk%!0=pane% : blk%!4=itic%(k%) : SYS "Wimp_DeleteIcon",,blk% : NEXT
+ENDIF
+nic%=0
+pw%=fx1%-fx0%-40 : vh%=fy1%-fy0%
+cols%=pw% DIV CW% : IF cols%<1 THEN cols%=1
+rows%=(ni%+cols%-1) DIV cols%
+b%=blk%+400
+b%!0=0 : b%!4=-vh% : b%!8=pw% : b%!12=0
+IF rows%*CH%+16>vh% THEN b%!4=-(rows%*CH%+16)
+SYS "Wimp_SetExtent",pane%,b%
+IF ni% THEN
+  FOR k%=1 TO ni%
+    x%=8+((k%-1) MOD cols%)*CW% : y%=-8-((k%-1) DIV cols%)*CH%
+    $itxt%(k%)=LEFT$(item$(k%),38) : $ival%(k%)="S"+LEFT$(FNsprite(item$(k%)),12)
+    fl%=&1700310B
+    IF fixed%(k%) THEN fl%=fl% OR &400000
+    IF sel%(k%) AND NOT fixed%(k%) THEN fl%=fl% OR &200000
+    blk%!0=pane% : blk%!4=x% : blk%!8=y%-CH%+8 : blk%!12=x%+CW%-8 : blk%!16=y%
+    blk%!20=fl% : blk%!24=itxt%(k%) : blk%!28=ival%(k%) : blk%!32=40
+    SYS "Wimp_CreateIcon",,blk% TO itic%(k%)
+    nic%=k%
+  NEXT
+ENDIF
+SYS "Wimp_ForceRedraw",pane%,0,-32000,32000,0
+PROCbuttons
+ENDPROC
+
+REM the item an icon of the pane is, or 0
+DEF FNicon_item(i%)
+LOCAL k%
+IF nic%=0 OR i%<0 THEN =0
+FOR k%=1 TO nic% : IF itic%(k%)=i% THEN =k%
+NEXT
+=0
+
+DEF PROCflag(w%,i%,bit%,on%)
+blk%!0=w% : blk%!4=i%
+IF on% THEN blk%!8=bit% ELSE blk%!8=0
+blk%!12=bit%
+SYS "Wimp_SetIconState",,blk%
+ENDPROC
+
+REM how many items are selected; how many can be
+DEF FNnsel
+LOCAL k%,c%
+IF ni%=0 THEN =0
+FOR k%=1 TO ni% : IF sel%(k%) AND NOT fixed%(k%) THEN c%+=1
+NEXT
+=c%
+
+DEF FNnfree
+LOCAL k%,c%
+IF ni%=0 THEN =0
+FOR k%=1 TO ni% : IF NOT fixed%(k%) THEN c%+=1
+NEXT
+=c%
+
+REM Remove selection and Clear selection only with something selected,
+REM Select all only with something not yet selected
+DEF PROCbuttons
+LOCAL c%,f%
+c%=FNnsel : f%=FNnfree
+PROCflag(win%,1,&400000,c%=0)
+PROCflag(win%,3,&400000,c%=0)
+PROCflag(win%,2,&400000,c%=f%)
+ENDPROC
+
+DEF PROCselect(k%,on%)
+sel%(k%)=on%
+PROCflag(pane%,itic%(k%),&200000,on%)
+ENDPROC
+
+DEF PROCselect_all(on%)
+LOCAL k%
+IF ni%=0 THEN ENDPROC
+FOR k%=1 TO ni% : IF NOT fixed%(k%) THEN PROCselect(k%,on%)
+NEXT
+PROCbuttons
+ENDPROC
+
+REM --- the list -----------------------------------------------------------
+
 REM the name's place in the list, or 0
 DEF FNfind(s$)
 LOCAL k%
@@ -273,29 +286,37 @@ NEXT
 DEF PROCadd(s$)
 LOCAL k%
 s$=FNtrim(s$)
-IF s$="" THEN PROCnote("Type a program's name, or drag it here") : ENDPROC
+IF s$="" THEN ENDPROC
 FOR k%=1 TO LEN(s$)
-  IF INSTR(" ,<>|""",MID$(s$,k%,1)) THEN PROCnote("A name can't have spaces, commas or <>|"" in it") : ENDPROC
+  IF INSTR(" ,<>|""",MID$(s$,k%,1)) THEN ERROR 1,"NativeSupport can't take a name with spaces, commas or <>|"" in it"
 NEXT
-IF FNfind(s$) THEN PROCnote(s$+" is in the list already") : ENDPROC
-IF n%>=NR% THEN PROCnote("The list is full ("+STR$NR%+" programs)") : ENDPROC
-n%+=1 : name$(n%)=s$ : sel%=0
-PROClist
-PROCnote("Added "+s$+": click Set to use the list")
+IF FNfind(s$) THEN ENDPROC
+IF n%>=NR% THEN ERROR 1,"No more than "+STR$NR%+" programs can be listed here"
+n%+=1 : name$(n%)=s$
+PROCitems
+FOR k%=1 TO NX% : sel%(k%)=FALSE : NEXT
+k%=FNitem(s$) : IF k% THEN sel%(k%)=TRUE
+PROClayout
 ENDPROC
 
 DEF PROCremove
-LOCAL k%,s$
-IF sel%<1 OR sel%>n% THEN PROCnote("Click a program in the list first") : ENDPROC
-s$=name$(sel%)
-IF sel%<n% THEN FOR k%=sel% TO n%-1 : name$(k%)=name$(k%+1) : NEXT
-n%-=1 : sel%=0
-PROClist
-PROCnote("Removed "+s$+": click Set to use the list")
+LOCAL k%,j%,i%
+IF ni%=0 THEN ENDPROC
+FOR k%=1 TO ni%
+  IF sel%(k%) AND NOT fixed%(k%) THEN
+    j%=FNfind(item$(k%))
+    IF j% THEN
+      IF j%<n% THEN FOR i%=j% TO n%-1 : name$(i%)=name$(i%+1) : NEXT
+      n%-=1
+    ENDIF
+  ENDIF
+NEXT
+FOR k%=1 TO NX% : sel%(k%)=FALSE : NEXT
+PROCitems : PROClayout
 ENDPROC
 
-REM what the name of a dropped object is: an application's own name, or
-REM the application around a !RunImage, or the file's leaf name
+REM what a dropped object's name is: an application's own name, or the
+REM application around a !RunImage, or the file's leaf name
 DEF FNdropname(p$,type%)
 LOCAL i%,j%,leaf$,dir$
 i%=0 : WHILE INSTR(p$,".",i%+1) : i%=INSTR(p$,".",i%+1) : ENDWHILE
@@ -314,7 +335,7 @@ WHILE ?p%>=32 : s$+=CHR$?p% : p%+=1 : ENDWHILE
 
 DEF PROCdataload
 LOCAL p$,type%
-IF blk%!20<>win% THEN ENDPROC
+IF blk%!20<>win% AND blk%!20<>pane% THEN ENDPROC
 p$=FNz(blk%+44) : type%=blk%!40
 REM acknowledged: nothing is copied or deleted
 blk%!12=blk%!8 : blk%!16=4
@@ -368,9 +389,8 @@ ENDIF
 PROCsplit(t$)
 nold%=n%
 IF n% THEN FOR k%=1 TO n% : old$(k%)=name$(k%) : NEXT
-sel%=0
-PROClist
-PROCsettext(ic%(11),"")
+FOR k%=1 TO NX% : sel%(k%)=FALSE : NEXT
+PROCitems : PROClayout
 ENDPROC
 
 REM NativeSupport$LeaveApps now: the names it has that the list doesn't
@@ -422,90 +442,75 @@ ELSE
 ENDIF
 nold%=n%
 IF n% THEN FOR k%=1 TO n% : old$(k%)=name$(k%) : NEXT
-PROCnote("Set: programs named here are left unpatched from their next start")
 ENDPROC
 
 REM --- events -------------------------------------------------------------
 
 DEF PROCclick(b%,w%,i%)
 LOCAL k%
-IF w%<>win% THEN ENDPROC
-FOR k%=1 TO NR%
-  IF i%=ic%(k%) THEN
-    IF k%<=n% THEN
-      IF sel%=k% THEN sel%=0 ELSE sel%=k%
-    ENDIF
-    PROClist
-    ENDPROC
+IF w%=pane% THEN
+  k%=FNicon_item(i%)
+  IF k% THEN IF fixed%(k%) THEN k%=0
+  REM Select: this one only, as the Filer (on nothing: none); Adjust:
+  REM this one in or out of the selection
+  IF b% AND 4 THEN
+    PROCselect_all(FALSE)
+    IF k% THEN PROCselect(k%,TRUE)
   ENDIF
-NEXT
+  IF b% AND 1 THEN IF k% THEN PROCselect(k%,NOT sel%(k%))
+  PROCbuttons
+  ENDPROC
+ENDIF
+IF w%<>win% OR (b% AND 5)=0 THEN ENDPROC
 CASE i% OF
-  WHEN ic%(12) : IF b% AND 5 THEN PROCadd(FNtext(ic%(11))) : PROCsettext(ic%(11),"")
-  WHEN ic%(13) : IF b% AND 5 THEN PROCremove
-  WHEN ic%(18)
-    IF b% AND 4 THEN quit%=TRUE
-    IF b% AND 1 THEN PROCload : PROCnote("The list as it was saved")
-  WHEN ic%(19)
-    IF b% AND 5 THEN PROCsave : PROCstatus
-    IF b% AND 4 THEN quit%=TRUE
+  WHEN 1 : PROCremove
+  WHEN 2 : PROCselect_all(TRUE)
+  WHEN 3 : PROCselect_all(FALSE)
+  WHEN 4
+    IF b% AND 4 THEN quit%=TRUE ELSE PROCload
+  WHEN 5
+    PROCsave
+    IF b% AND 4 THEN quit%=TRUE ELSE PROCitems : PROClayout
 ENDCASE
 ENDPROC
 
-DEF PROCkey(i%,k%)
+DEF PROCkey(k%)
 CASE k% OF
-  WHEN 13
-    IF i%=ic%(11) AND FNtext(ic%(11))<>"" THEN
-      PROCadd(FNtext(ic%(11))) : PROCsettext(ic%(11),"")
-    ELSE
-      PROCsave : quit%=TRUE
-    ENDIF
+  WHEN 13 : PROCsave : quit%=TRUE
   WHEN 27 : quit%=TRUE
   OTHERWISE : SYS "Wimp_ProcessKey",k%
 ENDCASE
 ENDPROC
 
-REM --- the status ---------------------------------------------------------
-
-REM *NativeSupport Programs into a scrap file, its programs' lines read
-DEF PROCstatus
-LOCAL f%,l$,fl%,np%,k%,got%,t%,v$,s$,i%,o$
-f$="<Wimp$ScrapDir>.NativeApps"
-np%=0 : got%=FALSE : s$=""
-SYS "XOS_CLI","NativeSupport Programs { > "+f$+" }" TO ;fl%
-IF fl% AND 1 THEN
-  s$="NativeSupport isn't loaded (RISC OS under QEMU, or on a Pi: nothing is patched)"
-ELSE
-  f%=0 : SYS "XOS_Find",&4F,f$ TO f% ;fl%
-  IF fl% AND 1 THEN f%=0
-  IF f% THEN
-    WHILE NOT EOF#f%
-      l$=GET$#f%
-      WHILE LEFT$(l$,1)<" " AND l$<>"" : l$=MID$(l$,2) : ENDWHILE
-      IF INSTR(l$,"not needed") THEN s$="NativeSupport isn't needed here (RISC OS isn't running natively)"
-      IF LEFT$(l$,17)="Programs started " THEN got%=TRUE
-      IF got% AND LEFT$(l$,2)="  " THEN
-        np%+=1
-        IF np%>NP% THEN FOR k%=1 TO NP%-1 : prog$(k%)=prog$(k%+1) : NEXT : np%=NP%
-        prog$(np%)=FNtrim(l$)
-      ENDIF
-    ENDWHILE
-    CLOSE#f%
-    SYS "XOS_File",6,f$
+REM interactive help (!Help)
+DEF PROChelp
+LOCAL w%,i%,k%,h$
+w%=blk%!32 : i%=blk%!36
+IF w%=pane% THEN
+  k%=FNicon_item(i%)
+  IF k% THEN
+    IF fixed%(k%) THEN
+      h$="This program named itself (in its !Run) as one NativeSupport leaves unpatched. It isn't removed here."
+    ELSE
+      h$="NativeSupport leaves this program unpatched when it starts.|MClick SELECT to select it, ADJUST to add it to the selection."
+    ENDIF
+  ELSE
+    h$="These are the programs NativeSupport leaves unpatched when they start.|MDrag an application or program here from the Filer to add it."
   ENDIF
-  IF s$="" AND NOT got% THEN s$="This NativeSupport lists no programs (it's older than 0.56)"
+ELSE
+  IF w%<>win% THEN ENDPROC
+  CASE i% OF
+    WHEN 1 : h$="Click to take the selected programs out of the list."
+    WHEN 2 : h$="Click to select all the programs."
+    WHEN 3 : h$="Click to deselect the programs."
+    WHEN 4 : h$="Click SELECT to close this window without changing anything.|MClick ADJUST to put back the list as it was saved."
+    WHEN 5 : h$="Click SELECT to use this list and close the window.|MClick ADJUST to use it and keep the window open."
+    OTHERWISE : h$="This window chooses the programs NativeSupport leaves unpatched when they start. *NativeSupport Programs shows what was done to each program started."
+  ENDCASE
 ENDIF
-IF s$<>"" THEN np%=1 : prog$(1)=s$
-FOR k%=1 TO NP%
-  IF k%<=np% THEN PROCshow(20+k%,prog$(k%)) ELSE PROCshow(20+k%,"")
-NEXT
-REM the note line: names in the variable that the list hasn't
-SYS "OS_ReadMonotonicTime" TO t%
-IF t%-hold%<0 THEN ENDPROC
-v$=FNvar(var$) : o$=""
-WHILE v$<>""
-  i%=INSTR(v$+",",",")
-  s$=FNtrim(LEFT$(v$,i%-1)) : v$=MID$(v$,i%+1)
-  IF s$<>"" THEN IF FNfind(s$)=0 AND INSTR(" "+o$+" "," "+s$+" ")=0 THEN o$+=" "+s$
-ENDWHILE
-IF o$<>"" THEN PROCshow(16,"Also left (named by programs themselves):"+o$) ELSE PROCshow(16,"")
+h$=LEFT$(h$,230)
+blk%!12=blk%!8 : blk%!16=&503
+$(blk%+20)=h$ : blk%?(20+LEN(h$))=0
+blk%!0=(24+LEN(h$)) AND NOT 3
+SYS "Wimp_SendMessage",17,blk%,blk%!4
 ENDPROC
