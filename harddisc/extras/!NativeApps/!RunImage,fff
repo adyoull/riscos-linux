@@ -21,7 +21,8 @@ FOR k%=0 TO NX% : itxt%(k%)=ind%+2048+k%*40 : ival%(k%)=ind%+2048+(NX%+1)*40+k%*
 task%=0 : win%=0 : pane%=0 : quit%=FALSE : n%=0 : nold%=0 : ni%=0 : nic%=0
 title$="NativeSupport" : var$="NativeSupport$LeaveApps"
 choices$="<Choices$Write>.NativeSupport"
-CW%=240 : CH%=136
+REM the Filer's large icons: 172 x 108, 8 OS units around each
+CW%=188 : CH%=124
 REM messages wanted (Quit always comes): DataLoad, HelpRequest
 DIM msgs% 12 : msgs%!0=3 : msgs%!4=&502 : msgs%!8=0
 SYS "Wimp_Initialise",380,&4B534154,title$,msgs% TO ,task%
@@ -174,10 +175,19 @@ WHILE v$<>"" AND ni%<NX%
   i%=INSTR(v$+",",",")
   s$=FNtrim(LEFT$(v$,i%-1)) : v$=MID$(v$,i%+1)
   IF s$<>"" THEN
-    IF FNfind(s$)=0 AND FNitem(s$)=0 THEN ni%+=1 : item$(ni%)=s$ : fixed%(ni%)=TRUE
+    IF FNfind(s$)=0 AND FNitem(s$)=0 AND NOT FNwas(s$) THEN ni%+=1 : item$(ni%)=s$ : fixed%(ni%)=TRUE
   ENDIF
 ENDWHILE
 ENDPROC
+
+REM the name was in the list as saved (taken out, not yet Set: it isn't
+REM one a program added)
+DEF FNwas(s$)
+LOCAL k%
+IF nold%=0 THEN =FALSE
+FOR k%=1 TO nold% : IF FNkey(old$(k%))=FNkey(s$) THEN =TRUE
+NEXT
+=FALSE
 
 DEF FNitem(s$)
 LOCAL k%
@@ -187,7 +197,9 @@ NEXT
 =0
 
 REM the pane's icons made again from the items, as the Filer's large
-REM icons: left to right, as many to a row as fit
+REM icons (its Templates' icon 2: 172 x 108, text and sprite, centred, not
+REM filled; selected and shaded drawn by the Wimp as the Filer's are):
+REM left to right, as many to a row as fit
 DEF PROClayout
 LOCAL k%,cols%,x%,y%,fl%,b%,rows%,vh%,pw%
 IF nic% THEN
@@ -204,11 +216,11 @@ SYS "Wimp_SetExtent",pane%,b%
 IF ni% THEN
   FOR k%=1 TO ni%
     x%=8+((k%-1) MOD cols%)*CW% : y%=-8-((k%-1) DIV cols%)*CH%
-    $itxt%(k%)=LEFT$(item$(k%),38) : $ival%(k%)="S"+LEFT$(FNsprite(item$(k%)),12)
+    $itxt%(k%)=LEFT$(item$(k%),38) : $ival%(k%)="s"+LEFT$(FNsprite(item$(k%)),12)
     fl%=&1700310B
     IF fixed%(k%) THEN fl%=fl% OR &400000
     IF sel%(k%) AND NOT fixed%(k%) THEN fl%=fl% OR &200000
-    blk%!0=pane% : blk%!4=x% : blk%!8=y%-CH%+8 : blk%!12=x%+CW%-8 : blk%!16=y%
+    blk%!0=pane% : blk%!4=x% : blk%!8=y%-108 : blk%!12=x%+172 : blk%!16=y%
     blk%!20=fl% : blk%!24=itxt%(k%) : blk%!28=ival%(k%) : blk%!32=40
     SYS "Wimp_CreateIcon",,blk% TO itic%(k%)
     nic%=k%

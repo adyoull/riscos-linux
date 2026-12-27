@@ -51,7 +51,7 @@ def window(vis, flags, extent, title, wa_button, icons, colours=(7, 2, 7, 1, 3, 
         ib += struct.pack('<4iIiii', *bbox, f | 0x100, o, v, ln)
     return bytes(blk) + bytes(ib) + bytes(data)
 
-W, H = 1120, 444
+W, H = 1148, 444
 BX0, BX1 = W - 300, W - 24          # the buttons' column
 B = 0x1700313D                      # text, border, centred, filled, click
 main = window((200, 300, 200 + W, 300 + H), 0x87000012, (0, -H, W, 0),

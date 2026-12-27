@@ -2,7 +2,7 @@
 _TaskName:NativeSupport
 _Purpose:Programs NativeSupport leaves unpatched (RISC OS on Linux)
 _Author:Andrew Youll, 2026
-_Version:1.01 (27-Dec-26)
+_Version:1.02 (27-Dec-26)
 _ConfigText:NativeSupport
 _ConfigHelp:Click SELECT to choose programs whose code NativeSupport leaves as it is when they start (RISC OS on Linux running natively).
 _ConfigSprite:co_nativeapps

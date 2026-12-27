@@ -8,6 +8,30 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The NativeSupport plug-in's icons as the Filer's; the owner's Updates icon (27 Dec 2026; riscos-harddisc 1.0.0091-1)
+
+- **NativeApps 1.02** (owner: "why do icons look weird?"): the pane's
+  icons are now the Filer's large icons exactly. The Filer's Templates
+  (RISC OS 5.31's Filer, `directory` icon 2) make them 172 x 108 OS units,
+  text and sprite, centred, not filled, 8 OS units around each (a 188 x
+  124 grid); 1.01's were 232 x 128 on a 240 x 136 grid, so the name sat
+  further below the sprite and the rows and columns further apart. The
+  dialogue is 28 OS units wider so four fit in a row. A program taken out
+  of the list (not yet Set) is no longer shown shaded as one a program
+  added itself. The selected and shaded looks were checked against the
+  Filer and a test window of the same sprites: they are the Wimp's own,
+  the same as in the Filer (a selected sprite is drawn inverted; a sprite
+  with an opaque background, such as the generic `application` sprite or
+  !Squash's, shades to a pale square, as it would anywhere).
+- **Updates icon**: Configure's Updates plug-in (!ROLUpdate) and the
+  Updates launcher (Utilities.!Updates) have the owner's new icon
+  (`harddisc/extras/ROLUpdate-icon`, made by the same sprite tool).
+- Tested in the native test VM (5.31-58, NativeSupport 0.57): the pane
+  beside a Filer window of the same applications (`docs/screenshots/
+  nativesupport-0.57`), !OpenTTD selected and removed, Set with ADJUST,
+  dragged back in, !ROBench dragged in and Cancel with ADJUST, the list
+  after a restart; the Updates icon in Configure and the Filer.
+
 ### Configure's NativeSupport plug-in redesigned (27 Dec 2026; riscos-harddisc 1.0.0090-1)
 
 The owner found 1.0.0089-1's window ugly (rows of white text boxes, a
