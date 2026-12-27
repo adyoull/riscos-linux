@@ -35,7 +35,13 @@
    program left is always logged. A later synchronisation of part of a
    program's own image (sync.c 'o') follows the decision made at its start,
    found by the same command (kept as it was, before OS_GSTrans: the
-   expansion of <Obey$Dir> can change after the start). */
+   expansion of <Obey$Dir> can change after the start).
+
+   (0.57) ELF programs (*SOMRun: SOManager and ld-riscos) are known the
+   same way, at their first SWI (sync.c, elf_start): SOMRun starts them with
+   OS_FSControl 2, which sets the environment string to the ELF file's name
+   as it was run, and nothing synchronises their image. They are shown with
+   "(ELF)" after the name. */
 
 #define PROGS_MAX	16
 #define PROG_CMD	96	/* the command's first word as kept */
@@ -50,6 +56,8 @@ static struct prog
 				   before and after Service_UKCompression)
 				   are one start */
   unsigned starts, words, left, own, logged;
+  unsigned char elf;		/* (0.57) an ELF program (sync.c, elf_start) */
+  unsigned char elf_done;	/* its image patched (or left) this start */
 } progs[PROGS_MAX];
 static unsigned nprogs, progs_next, progs_left;
 
@@ -315,6 +323,7 @@ prog_start (void)
 	p->name[k] = nm[k];
       p->name[k] = 0;
       p->starts = p->words = p->own = p->logged = 0;
+      p->elf = p->elf_done = 0;
     }
   p = &progs[i];
   int same = p->starts != 0;
@@ -326,6 +335,7 @@ prog_start (void)
       p->starts++;
       p->words = 0;		/* (this start's) */
       p->logged = 0;
+      p->elf_done = 0;
       for (int j = 0; j < 5; j++)
 	p->when[j] = when[j];
       if (left)
@@ -384,6 +394,8 @@ progs_out (void)
       struct prog *p = &progs[i];
       write0 ("  ");
       write0 (p->name);
+      if (p->elf)
+	write0 (" (ELF)");
       write0 (": ");
       if (p->left)
 	write0 ("left unpatched (NativeSupport$LeaveApps)");

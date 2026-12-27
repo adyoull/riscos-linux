@@ -932,6 +932,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Synchronisations in application space a program asked for, outside its image (its data), left: ", ns.sync_app_prog);
   line_out ("Synchronisations in application space of code written there (BASIC, the C library), patched: ", ns.sync_app_code);
   line_out ("Synchronisations of a part of the program, patched: ", ns.sync_own);
+  line_out ("ELF programs patched at their start (*SOMRun): ", ns.elf_starts);
   line_out ("Patched instructions copied as data, put back as written to a file: ", ns.unpatched_words);
   line_out ("Writes to files that had them: ", ns.unpatched_writes);
   line_out ("Writes left as they were (no memory for the copy): ", fix_nomem);

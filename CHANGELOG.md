@@ -39,6 +39,93 @@ windows:
   kept), the list and its sprites after a restart; beside Boot's window
   (`ns56b-side-by-side-boot.png`).
 
+### ELF programs patched as they start: NativeSupport 0.57 (27 Dec 2026; riscos-support 1.0.0110-1)
+
+A program in ELF form, started by `*SOMRun` (SOManager and ld-riscos:
+GCCSDK's "mixed" and static programs, such as QEMU's qemu-i386 and its
+Front, Mesa's gpuprobe, Octave), never had its own image patched: SOMRun
+loads it at &8000 from its module and nothing synchronises it (SOManager
+synchronises only the shared libraries and ld-riscos, in its dynamic area,
+and they were patched). Its MRS and MSR ran as they were, where in Linux's
+user mode an MRS's mode bits are UNKNOWN (a Pi 5 returned a privileged
+mode) and an MSR to change mode does nothing. UnixLib linked into such a
+program (in_usr_mode, `__ul_hold_released`) could then misjudge its mode
+and core 0 could miss UnixLib's big lock with MWC threads (QEMU's crash on
+Chris Gransden's Windows Dev Kit 2023). An AIF program's image has always
+been patched at its start, so the same program built as AIF worked: RISC
+OS on Linux now treats both alike, and programs need no change for it.
+
+- **NativeSupport 0.57** (`sync.c` elf_start, `header.s`):
+  - OS_FSControl 2 (start application), which SOMRun calls just before it
+    loads the program, arms a check on the SWI vector; the next SWI from
+    USR mode goes to NativeSupport, which patches the program's code there
+    if &8000 holds an ARM ELF executable (ET_EXEC), and disarms it. That
+    SWI is, for a static program, its own first one (UnixLib's OS_GetEnv
+    in `__main`, after `_start`'s six instructions, none privileged); for
+    a dynamic one ld-riscos's first, in SOManager's area, before any of
+    the program's own code has run (SOMRun loads the program before
+    ld-riscos; GCCSDK executables have no text relocations). A program
+    whose UnixLib is a shared library is covered the same way, and one
+    with the SharedCLibrary's stubs (neither tried). Not a SWI from elsewhere in
+    application space (the check stays armed, for at most 64 of them);
+    one with no ELF program at &8000 disarms it (an AIF started that
+    way). Unarmed, two more instructions per SWI.
+  - What is patched: each loadable segment with execute permission (PF_X),
+    from its address to the end of its file contents, not the ELF and
+    program headers nor the dynamic linker's tables before the code
+    (0.51's ELF-table skip): what `tools/nsscan` counts in the file's code
+    (qemu-i386 53, Front 51, gpuprobe 42, the static test 45 as its AIF
+    form). The data segment isn't scanned (an AIF's whole image is).
+  - Known as AIF programs are (0.56): by OS_GetEnv's first word, which
+    SOMRun sets to the ELF file as it was run. They appear in
+    `*NativeSupport Programs` with "(ELF)" after the name, are logged as
+    `ns-prog` lines, and `NativeSupport$LeaveApps` can name one (its image
+    is then left; its shared libraries are shared with other programs and
+    are still patched). A later synchronisation of part of the program's
+    own image is recognised as an AIF's is (the end of its last code
+    segment; SOMRun's current active object can be anywhere in it).
+  - A program, ELF or not, that synchronises an ELF image at &8000 itself
+    is patched the same way. A Wimp task paged back in is not patched
+    again (one start: the entry's start time).
+  - `*NativeSupport`: "ELF programs patched at their start (*SOMRun)".
+- **Tested** in the native test VM (qemu-system-aarch64 Cortex-A72, ROL
+  natively, RISC OS 5.31-58, riscos-harddisc 1.0.0090-1, MesaLibs
+  20.3.5-37):
+  - The test programs that read back their own `mrs` word: static and
+    dynamic main images now read the UDF form (0.56: E10F0000), the
+    library still patched, the AIF unchanged; `Run` of the ELF
+    (Alias$@RunType_E1F) as `SOMRun`; with the static one named in
+    `NativeSupport$LeaveApps` it reads E10F0000 and is logged left, the
+    dynamic one started next is patched; run again unnamed, patched
+    again; `telf.dyn` named: its image left, its library patched.
+  - pthread_yield's MRS (UnixLib 5.0.3.19 `pthread/_yield.s` saves an
+    `MRS CPSR` as the thread's PSR; UnixLib 5.0.3.20-rc1 no longer does):
+    patched in the static, dynamic and AIF test programs (the word at
+    pthread_yield+&40, and a copy of the pattern in the test's own code),
+    left with the program in `NativeSupport$LeaveApps`. scan.c patches
+    every unconditional MRS but `_swix`'s flags-only one (0.4x: only NZCV
+    kept, right in any mode), so AIF programs with 5.0.3.19's
+    pthread_yield (OpenTTD, RiSH: nsscan) had it patched already.
+  - AIF programs as 0.56: 115 words in new code (RPCEmu 38, RiSH 40,
+    NetSurf 36, BASIC's assembler 1, Squash 0).
+  - QEMU 10.2 beta3-test3: `qemu-i386 --version` and its Choices window
+    (Front, static) start, 53 and 51 words; a PC with no discs and
+    `QEMU$MWC 1` runs SeaBIOS to "No bootable device". That it didn't
+    crash in a VM, where an A72 returns USR from MRS anyway, proves
+    little: the change is that its UnixLib's MRS is now NativeSupport's.
+    Mesa's gpuprobe (42 words) and Octave 11.3 (51 words; its console
+    and Study windows) start.
+  - **The cost:** patched MRS in application space is a UDF, so each one
+    run is a signal (as in AIF programs; modules get a branch to a stub).
+    The busiest are UnixLib 5.0.3.19's big-lock mode test
+    (`__ul_bkl_disable_slow`): about 230 a second in QEMU at the SeaBIOS
+    prompt, about 4,000 a second in Octave sitting at its prompt (two
+    sites); before 0.57 they ran raw, unpatched and wrong where the
+    processor's mode bits aren't USR. Nothing else changed in the trap
+    counts. UnixLib 5.0.3.20 reads the mode through the HAL instead, so
+    rebuilt programs have neither the MRS nor the signals.
+  - Not tried on a Pi or the Dev Kit.
+
 ### Programs left unpatched: NativeSupport 0.56, NativeSupport$LeaveApps and a Configure plug-in (27 Dec 2026; riscos-support 1.0.0109-1, riscos-harddisc 1.0.0089-1)
 
 RPCEmu 2.0.0.98's emulated machine stopped at "Starting DHCP" on RISC OS
@@ -251,8 +338,6 @@ seen came out exactly, with the other 903.)
   model, `/riscos/ramsize`, waiting for rol-snd's lists, the HDA mixer).
 - Tested under QEMU: 5586MB on a 6GB machine, 4608MB written across three
   pools held at once, Free back afterwards; a 3GB machine as before.
-
-### x86-64 groundwork, from radrestoration (pull request #1; 21 Dec 2026)
 
 ### x86-64 groundwork, from pull request #1; 21 Dec 2026)
 

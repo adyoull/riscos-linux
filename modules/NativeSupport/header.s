@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"NativeSupport"
-help:	.asciz	"NativeSupport\t0.56 (27 Dec 2026) RISC OS for Linux, native"
+help:	.asciz	"NativeSupport\t0.57 (27 Dec 2026) RISC OS for Linux, native"
 	.align	2
 commands:
 	.asciz	"NativeSupport"
@@ -239,6 +239,26 @@ ns_swi_vector:
 	bic	r2, r2, #0x20000
 	teq	r2, #0x6e			@ OS_SynchroniseCodeAreas: who asks
 	streq	lr, ns_sync_caller		@ (sync_patch: FileSwitch's are left)
+@ (0.57) OS_FSControl 2 (start application) arms the check for an ELF
+@ program: SOManager's *SOMRun makes it just before it loads the program at
+@ &8000, and nothing synchronises the program's image (sync.c, elf_start).
+@ Then the next SWI from USR mode - the program's own first (UnixLib's
+@ OS_GetEnv), or for a dynamic one ld-riscos's, before any of the
+@ program's code has run - goes to ns_swi_c, which patches the program's
+@ code if &8000 holds one, and disarms it. Unarmed, two instructions more.
+	teq	r2, #0x29
+	bne	10f
+	ldr	r3, [sp]			@ the caller's r0
+	teq	r3, #2
+	moveq	r3, #1
+	streq	r3, ns_elf_pending
+	b	11f				@ (not at the start call itself)
+10:	ldr	r3, ns_elf_pending
+	teq	r3, #0
+	beq	11f
+	tst	r1, #0x0f			@ the caller in USR mode (r1: its CPSR)
+	beq	1f
+11:
 	teq	r2, #0x68
 	teqne	r2, #0x66
 	teqne	r2, #0x58			@ OS_ReadSysInfo (9, 7: the platform name)
@@ -373,6 +393,9 @@ ns_generr:
 	.global	ns_sync_caller
 ns_sync_caller:
 	.word	0
+	.global	ns_elf_pending
+ns_elf_pending:
+	.word	0				@ (0.57) an application started
 ns_old_swi_vector:
 	.word	0
 ns_movs_pc_lr:
