@@ -1,0 +1,10 @@
+ROLUpdate-icon: the icon of Configure's Updates plug-in
+(harddisc/extras/!ROLUpdate) and of its launcher (harddisc/extras/!Updates).
+
+rolupdate-icon.png came from the owner (Andrew Youll, 27 Dec 2026), as
+supplied (on white; mksprites.py makes the background transparent).
+
+  python3 -I harddisc/extras/ROLUpdate-icon/mksprites.py harddisc/extras
+
+mksprites.py is NativeApps-icon's (Strada's sprite tool, BSD-2-Clause) with
+the picture and sprite names changed.
