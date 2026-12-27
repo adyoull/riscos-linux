@@ -8,6 +8,37 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### NativeSupport 0.54: a start-up that reads its own code (26 Dec 2026; not released on its own: in riscos-support 1.0.0108-1 with 0.55)
+
+Aemulor Pro 2.55 (the Cortex-A72 build) stopped in its module's start-up
+with "Undefined instruction", at an STRHS in the loop that clears its RMA.
+Its start-up decrypts the module in place and uses its own code as part
+of the key: each word decrypted at offset A is XORed with the word at
+A + &C9C, already decrypted or, near the top, the start-up code itself.
+NativeSupport's Service_ModulePreInit patching had changed 7 words of that
+code (3 MRS and 4 MSR CPSR_c, made branches to stubs), so every word on a
+chain &C9C apart below each came out XORed with (original ^ patched): 905
+wrong words. Its own check compares words the same distance apart, so a
+changed word cancels out and it can't see it. (Proven by emulating the
+start-up in unicorn with NativeSupport's exact stubs: the two wrong words
+seen came out exactly, with the other 903.)
+
+- **selfread.c** (new; included in native.c): at PreInit, for a start-up
+  known by its title, init offset and the FNV-1a hash of its unpatched
+  words (one entry: Aemulor 2.55 A72), only the start-up is patched (the
+  still-encrypted body would decrypt wrongly) and each changed word is
+  recorded. At the start-up's own OS_SynchroniseCodeAreas (after it has
+  moved itself; not the kernel's sync of the still-encrypted module), each
+  chain is XORed back, then the body is patched as any module's. Nothing
+  of Aemulor's is in the module: a title, a hash and four constants.
+- `*NativeSupport`: "Start-ups that read their own code, put right
+  (Aemulor)". Other modules are unaffected (the counter stays 0).
+- Tested: the real selfread.c built for ARM and run under qemu-arm on the
+  start-up (`fault-selfread`, 7 sites, 904+1 words put right, 0 words
+  different from an unpatched run, with and without
+  `NativeSupport$NoStubs`); under QEMU with 0.55's further changes,
+  Aemulor's module starts (see 0.55).
+
 ### The screen at start-up, and real screens on PCs (23 Dec 2026; riscos-support 1.0.0107-1; RISCOSonLinux issue 5, from Rad Restoration)
 
 - **A window resized while RISC OS starts is followed.** rol-fb began

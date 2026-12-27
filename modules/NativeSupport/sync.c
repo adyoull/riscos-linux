@@ -250,6 +250,10 @@ sync_patch (unsigned lo, unsigned hi)
   syncwho_cur = -1;
   if (hi <= lo)
     return;
+  /* (0.54) a start-up that reads its own code (selfread.c): left while
+     it's still encrypted, put right when it has decrypted itself */
+  if (selfread_sync (lo, hi))
+    return;
   /* Up to 64 MB, but in application space a program's image, which can
      be bigger (the web browser's is 105 MB, 64.4 MB of it code): left
      unpatched, its UnixLib's MSR CPSR_c back to USR mode did nothing,

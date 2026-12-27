@@ -558,9 +558,13 @@ mod_service (regs *r)
       && !(leave_module (r->r[0], r->r[2] - 4) && ++modules_left))
     {
       unsigned v0 = veneer_psr;
+      /* (0.54) a start-up that reads its own code: only that code is
+	 patched now, its changes kept to be undone (selfread.c) */
+      unsigned from = r->r[0] + selfread_arm (r->r[0], r->r[2] - 4);
       if (module_32bit (r->r[0], r->r[2] - 4))
-	cond_nop_range (r->r[0], r->r[0] + r->r[2] - 4);
-      ns.patched += patch_range (r->r[0], r->r[0] + r->r[2] - 4);
+	cond_nop_range (from, r->r[0] + r->r[2] - 4);
+      ns.patched += patch_range (from, r->r[0] + r->r[2] - 4);
+      selfread_record ();
       /* (0.44) what was changed here reaches the instruction cache: the
 	 kernel's own synchronisation of the module came before this
 	 service call (a module made from memory may have had none) */
@@ -958,6 +962,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Sites used again (the same instruction at the same address): ", sites_reused);
   line_out ("Instructions that couldn't be done, shown to RISC OS as themselves: ", sites_suspended);
   line_out ("Modules left unpatched (NativeSupport$Leave): ", modules_left);
+  line_out ("Start-ups that read their own code, put right (Aemulor): ", ns.selfread);
   line_out ("Sites or stubs not made (tables full): ", ns.full);
   line_out ("Trapped instructions whose condition failed (skipped): ", ns.cond_skipped);
   line_out ("Never-run privileged instructions (TEQ pc, pc; LDMNE ^) made NOPs: ", ns.cond_nopped);

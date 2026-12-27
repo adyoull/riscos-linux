@@ -164,7 +164,8 @@ static struct
   unsigned da_low, da_high, da_over;
   int tchk_ok;
   unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24,
-    pmp_swis, ioc, aborts, kpmp_ops, reports, sync_jit, aeabi105, mask_freed, mask_blocked;
+    pmp_swis, ioc, aborts, kpmp_ops, reports, sync_jit, aeabi105, mask_freed, mask_blocked,
+    selfread;
 } ns;
 
 
@@ -180,6 +181,7 @@ static struct
 #include "modes.c"
 #include "aeabi.c"
 #include "osmemory.c"
+#include "selfread.c"
 #include "sync.c"
 #include "faults.c"
 #include "kpmp.c"
