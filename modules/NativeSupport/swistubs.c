@@ -776,6 +776,17 @@ mod_command (int index, const char *tail, int argc)
 	  newline ();
 	  return NULL;
 	}
+      /* (0.56) *NativeSupport Programs: the programs started, patched or
+	 left (Configure's NativeSupport plug-in reads these lines) */
+      w = "programs";
+      i = 0;
+      while (w[i] && (tail[i] | 0x20) == w[i])
+	i++;
+      if (!w[i] && (unsigned char) tail[i] <= ' ')
+	{
+	  progs_out ();
+	  return NULL;
+	}
     }
   /* *NativeSupport FastSWI On|Off, *NativeSupport FastFPA On|Off */
   if (argc)
@@ -976,6 +987,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Sites used again (the same instruction at the same address): ", sites_reused);
   line_out ("Instructions that couldn't be done, shown to RISC OS as themselves: ", sites_suspended);
   line_out ("Modules left unpatched (NativeSupport$Leave): ", modules_left);
+  progs_out ();
   line_out ("Start-ups that read their own code, put right (Aemulor): ", ns.selfread);
   line_out ("Sites or stubs not made (tables full): ", ns.full);
   line_out ("Trapped instructions whose condition failed (skipped): ", ns.cond_skipped);

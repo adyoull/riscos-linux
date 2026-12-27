@@ -8,6 +8,81 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Programs left unpatched: NativeSupport 0.56, NativeSupport$LeaveApps and a Configure plug-in (27 Dec 2026; riscos-support 1.0.0109-1, riscos-harddisc 1.0.0089-1)
+
+RPCEmu 2.0.0.98's emulated machine stopped at "Starting DHCP" on RISC OS
+on Linux running natively (Chris Gransden, Windows Dev Kit 2023): RPCEmu
+carries its guest modules as bytes in its !RunImage, and NativeSupport's
+patching of the program's image at its start changed three words of the
+guest's EtherRPCEm (MRS/MSR to UDF), so the guest's podule interrupt was
+never acknowledged. The patching can't tell code from data; modules could
+already be left alone (NativeSupport$Leave, 0.45), programs couldn't.
+
+- **NativeSupport 0.56** (`modules/NativeSupport/progs.c`, new; `sync.c`):
+  - `NativeSupport$LeaveApps`: comma-separated programs whose image is
+    left unpatched when they start. Their privileged instructions still
+    work, through the processor's traps (slower). Unset (or naming
+    nothing that matches), nothing changes: the same words are patched.
+  - A program is known by the command that started it. FileSwitch copies
+    the command to the environment string (StartUpTheApplication) before
+    it loads the file and synchronises it, so at the synchronisation of
+    the image at &8000 OS_GetEnv's first word is the file as it was run
+    (`<Obey$Dir>.!RunImage` from an Obey file: expanded with OS_GSTrans).
+    *Run, the Filer, Wimp_StartTask and UnixLib's child programs all get
+    there. A name matches, without regard to case and with or without
+    a leading `!`: the nearest application directory around the file
+    (`!RPCEmu` or `RPCEmu` for `...!RPCEmu.!RunImage`), the file's leaf
+    name, the directory holding it, or, for a name with `.` or `:`, the
+    end of the file name from a `.` or `:`. Empty names and spaces are
+    ignored, so `Set NativeSupport$LeaveApps <NativeSupport$LeaveApps>,!X`
+    works with the variable unset.
+  - Left with it: the start's synchronisations (FileSwitch makes two, one
+    each side of Service_UKCompression: one start, by OS_GetEnv's start
+    time), a squeezed program's late patching once unsqueezed, and the
+    program's later synchronisations of parts of its own image (found by
+    the same command).
+  - `*NativeSupport Programs` (and the end of `*NativeSupport`): the last
+    16 programs started, the words patched in each start or "left
+    unpatched", how many times started, the command; "Programs left
+    unpatched (NativeSupport$LeaveApps)". With NativeSupport$Debug
+    (HardDisc4.NativeDebug) each start is logged as `ns-prog patched
+    <words> <name> <file>`; a program left is always logged (`ns-prog
+    left (NativeSupport$LeaveApps) <name> <file>`).
+- **NativeBoot** (riscos-support's `/opt/riscos/NativeBoot`, now in the
+  tree as `modules/NativeSupport/NativeBoot,feb`) runs
+  `HardDisc4.!Boot.Choices.NativeSupport.LeaveApps` if it's there, before
+  NativeSupport is loaded and before !Boot, so the list is in force from
+  the first program.
+- **NativeSupport** in Configure (`harddisc/extras/!NativeApps`,
+  riscos-harddisc): a plug-in in BASIC, as Linux network. A list of the
+  programs left (up to 10); Add (an application or program dragged in, a
+  `!RunImage` adding its application, or a name typed); Remove; a note
+  that they run more slowly if they use privileged instructions often;
+  the last programs started from `*NativeSupport Programs` (refreshed
+  every 3 seconds). Set saves `<Choices$Write>.NativeSupport.LeaveApps`
+  (an Obey file setting the variable) and sets the variable at once,
+  keeping names programs added themselves (shown on its note line);
+  Adjust keeps the window open, Adjust on Cancel puts back the list as
+  saved. Its icon is the owner's artwork (`harddisc/extras/NativeApps-icon`,
+  made into sprites by the owner's sprite tool (mksprites.py), 32bpp with alpha masks).
+- **Tested** in the native test VM (qemu-system-aarch64 Cortex-A72, ROL
+  natively, RISC OS 5.31-58, released RPCEmu 2.0.0.98 !RunImage):
+  - Variable unset: the patch counts are 0.55's (115 words in new code:
+    RPCEmu 38, RiSH 40, NetSurf 36 (squeezed), BASIC's assembler 1,
+    Squash 0), and the guest still hangs at DHCP.
+  - `!RPCEmu` in the list (Choices file, read by NativeBoot): RPCEmu left
+    unpatched (`ns-prog left`), the guest gets its lease (100.103.82.236),
+    pings the gateway 3/3; taken out again in the plug-in and restarted:
+    `ns-prog patched 38 !RPCEmu` and the hang is back.
+  - The plug-in from Configure: added by typing and by dragging !RPCEmu,
+    removed, Set (Select and Adjust), Cancel (Adjust), emptied; the list
+    and the variable after a restart; a program's own
+    `If "<X$NSLeft>"="" Then Set NativeSupport$LeaveApps <NativeSupport$LeaveApps>,!X`
+    run twice adds it once, and Set keeps it.
+  - `make nsscan-check` doesn't build (tools/nsscan.c lacks
+    SETCPSR_*_UNSTACK and ns.psr_ok since 0.4x), with or without this
+    change. Not tried on a Pi or the Dev Kit.
+
 ### Aemulor runs: NativeSupport 0.55, MemMapEntries 0.06, RISC OS 5.31-58 (27 Dec 2026; riscos-support 1.0.0108-1, riscos-harddisc 1.0.0088-1, riscos-rom 5.31-58)
 
 Aemulor Pro 2.55 (Cortex-A72 build) starts on ROL and runs TechWriter

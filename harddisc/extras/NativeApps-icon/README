@@ -1,0 +1,17 @@
+NativeApps-icon: the icon of Configure's NativeSupport plug-in
+(harddisc/extras/!NativeApps).
+
+nativeapps-icon.png came from the owner (Andrew Youll, 27 Dec 2026), as
+supplied: a monitor of glowing 0s with three orange 1s and a sticking
+plaster across its corner. Its background is transparent.
+
+mksprites.py (copied from another of the owner's projects' 
+mksprites.py, the owner's sprite tool, BSD-2-Clause; see its docstring for
+what was changed) makes the plug-in's sprite files from it:
+
+  python3 -I harddisc/extras/NativeApps-icon/mksprites.py 'harddisc/extras/!NativeApps'
+
+!Sprites, !Sprites22 (90 dpi) and !Sprites11 (180 dpi): !nativeapps and
+sm!nativeapps; CoSprite, CoSprite22, CoSprite11: co_nativeapps, Configure's
+icon. 32 bits a pixel with 8-bit alpha masks, which Configure's window on
+RISC OS 5.31 shows blended (checked on 5.31-58).

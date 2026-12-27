@@ -32,7 +32,17 @@ sq_check (void)
       || ro + rw < 0x20u || ro + rw > 0x20000000u - 0x8000u)
     return;
   dbg ("fault-sq-late", 0x8000u, 0x8000u + ro + rw, 0);
-  ns.patched_sync += patch_range (0x8000u, 0x8000u + ro + rw);
+  /* (0.56) its start, really (the first synchronisation was skipped):
+     which program, and left if NativeSupport$LeaveApps names it */
+  struct prog *p = prog_start ();
+  if (p && p->left)
+    {
+      prog_done (p, 0);
+      return;
+    }
+  unsigned n = patch_range (0x8000u, 0x8000u + ro + rw);
+  ns.patched_sync += n;
+  prog_done (p, n);
 }
 
 static int in_pmp_area (unsigned lo, unsigned hi);
@@ -274,6 +284,7 @@ sync_patch (unsigned lo, unsigned hi)
   /* a range synchronised is code: in application space, the RMA or a
      dynamic area (SOManager's shared libraries are) */
   syncwho_cur = -1;
+  struct prog *own_prog = NULL;	/* (0.56) whose image this part is */
   if (hi <= lo)
     return;
   /* (0.54) a start-up that reads its own code (selfread.c): left while
@@ -356,6 +367,14 @@ sync_patch (unsigned lo, unsigned hi)
 	{
 	  ns.sync_own++;
 	  syncwho_note ('o', caller, c, lo, hi);
+	  /* (0.56) left, as its start was (NativeSupport$LeaveApps) */
+	  struct prog *p = prog_current ();
+	  if (p && p->left)
+	    {
+	      p->own++;
+	      return;
+	    }
+	  own_prog = p;
 	}
       else if (in_fileswitch (caller))
 	{
@@ -442,8 +461,24 @@ sync_patch (unsigned lo, unsigned hi)
 	ns_sync_caller = 0;
 	syncwho_note ('s', caller, cao (), lo, hi);
       }
+      /* (0.56) which program (progs.c), and NativeSupport$LeaveApps */
+      struct prog *p = prog_start ();
+      if (p && p->left)
+	{
+	  prog_done (p, 0);
+	  syncwho_cur = -1;
+	  return;
+	}
+      unsigned n = patch_range (lo, hi);
+      ns.patched_sync += n;
+      prog_done (p, n);
+      syncwho_cur = -1;
+      return;
     }
-  ns.patched_sync += patch_range (lo, hi);
+  unsigned n = patch_range (lo, hi);
+  ns.patched_sync += n;
+  if (own_prog)
+    own_prog->words += n;
   syncwho_cur = -1;
 }
 

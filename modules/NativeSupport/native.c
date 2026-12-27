@@ -69,6 +69,8 @@
    the handlers' restorer.
 
    NativeSupport$Debug set when it starts: what it does, on Linux's stderr.
+   NativeSupport$Leave: modules left unpatched (sync.c); NativeSupport$
+   LeaveApps: programs whose image is left unpatched (progs.c).
    NativeSupport$NoStubs: MRS through SIGILL too (to compare).
    NativeSupport$NoFastSWI: SWIs through seccomp and SIGSYS, not the fast
    entry of riscos-linux's kernels (*NativeSupport FastSWI On|Off too).
@@ -183,6 +185,7 @@ static struct
 #include "aeabi.c"
 #include "osmemory.c"
 #include "selfread.c"
+#include "progs.c"
 #include "sync.c"
 #include "faults.c"
 #include "kpmp.c"

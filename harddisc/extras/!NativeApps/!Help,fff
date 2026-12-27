@@ -1,0 +1,79 @@
+NativeSupport 1.00 (Configure plug-in)
+======================================
+
+Which programs NativeSupport leaves unpatched, from Configure.
+
+Where RISC OS on Linux runs natively (a Raspberry Pi 4 or 5, the Windows
+Dev Kit 2023, a UEFI machine), Linux runs RISC OS in the processor's user
+mode, where privileged instructions (MRS and MSR of the PSR, CPS) don't do
+what RISC OS code expects. NativeSupport, the module that fixes that,
+rewrites them in a program's code when the program starts, to traps or
+branches to its own routines. It can't tell an instruction from data that
+happens to have the same bits: a program that carries machine code as
+data (an emulator's emulated machine, an assembler's or debugger's tables)
+can have its data changed. RPCEmu did: three words of its emulated
+machine's network module were changed, and the emulated RISC OS stopped
+at "Starting DHCP". The same program is fine on a Pi running RISC OS.
+
+A program named here is left as it is when it starts. Its privileged
+instructions still work: the processor traps each one and NativeSupport
+does it then. That is slower, so leave only programs that need it, not
+everything: a program that uses them often (in a loop) runs more slowly.
+
+The window
+  The list    the programs left unpatched. Click one, then Remove to take
+              it out.
+  Add         drag an application (!RPCEmu) or a program onto the window,
+              or type its name and click Add (or press Return). A program
+              file called !RunImage dragged in adds its application.
+  Programs started   what NativeSupport did to the last programs started
+              (*NativeSupport Programs): the words patched in each, or
+              that it was left. "Hangs on RISC OS on Linux, fine on a Pi"
+              starts here: a program with words patched that it doesn't
+              expect is the one to try leaving.
+  Set         saves the list and uses it at once; the programs named are
+              left from their next start (one running now is as it was).
+              Adjust-click keeps the window open.
+  Cancel      closes the window; Adjust-click puts back the list as saved.
+
+How a program is named
+  By the command that starts it (its file name, as *Run or the Filer gave
+  it), without regard to case and with or without the "!":
+    - its application directory: !RPCEmu (or RPCEmu) for
+      ...Apps.!RPCEmu.!RunImage;
+    - its own leaf name: Ping for HostFS:$.Ping;
+    - the directory holding it: bin for ...!Foo.bin.foo;
+    - or, with a "." in the name, the end of its file name:
+      !RPCEmu.!RunImage, or Apps.Emulation.!RPCEmu.!RunImage to name one
+      copy of several.
+  Don't name !RunImage alone: that is every application's.
+
+Where it's kept
+  <Choices$Write>.NativeSupport.LeaveApps (normally
+  HardDisc4.!Boot.Choices.NativeSupport.LeaveApps), an Obey file that sets
+  the system variable NativeSupport$LeaveApps (names separated by commas).
+  riscos-support's start-up file (/opt/riscos/NativeBoot) runs it before
+  !Boot, so the list is in force from the first program.
+
+For a program's own !Run
+  A program can name itself, so that it is left wherever it is installed.
+  This does nothing on other machines (the variable is only read by
+  NativeSupport), adds the name once, and works when the variable is unset:
+
+    If "<MyApp$NSLeft>"="" Then Set NativeSupport$LeaveApps <NativeSupport$LeaveApps>,!MyApp
+    Set MyApp$NSLeft 1
+
+  (An empty name, from a leading comma, is ignored.) This window shows such
+  names on its note line and keeps them when you click Set.
+
+*NativeSupport Programs lists the last 16 programs started; *NativeSupport
+shows the same at the end of everything else. With NativeSupport$Debug
+set (HardDisc4.NativeDebug), each start is logged to RISC OS on Linux's
+log (/riscos/log.txt) as "ns-prog patched <words> <name> <file>"; a
+program left is always logged, as "ns-prog left (NativeSupport$LeaveApps)
+<name> <file>". Modules have their own list, NativeSupport$Leave.
+
+Under QEMU (RISC OS on Linux on a machine without 32-bit code) and on RISC
+OS itself nothing is patched, and the list makes no difference.
+
+Copyright (c) 2026 Andrew Youll. MIT licence. The icon is the owner's.

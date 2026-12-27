@@ -1,0 +1,3 @@
+| NativeApps: Configure's plug-in for the programs NativeSupport leaves unpatched
+If "<NativeApps$Dir>" = "" then Set NativeApps$Dir <Obey$Dir>
+IconSprites <NativeApps$Dir>.!Sprites

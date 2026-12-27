@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"NativeSupport"
-help:	.asciz	"NativeSupport\t0.55 (27 Dec 2026) RISC OS for Linux, native"
+help:	.asciz	"NativeSupport\t0.56 (27 Dec 2026) RISC OS for Linux, native"
 	.align	2
 commands:
 	.asciz	"NativeSupport"
@@ -35,7 +35,7 @@ commands:
 	.word	cmd_help - module_start
 	.word	0
 cmd_help:
-	.asciz	"*NativeSupport shows what NativeSupport does for RISC OS running natively on Linux: the privileged instructions patched and emulated, and the other calls it handles. *NativeSupport FastSWI On|Off turns the fast SWI entry (riscos-linux kernels) on or off, *NativeSupport FastFPA On|Off the fast FPA entry (FPEmulator's instructions), *NativeSupport SWIStubs On|Off the ROM's busiest SWIs made without a trap. *NativeSupport Reset starts the counts again.\rSyntax: *NativeSupport [FastSWI On|Off|FastFPA On|Off|SWIStubs On|Off|Reset]"
+	.asciz	"*NativeSupport shows what NativeSupport does for RISC OS running natively on Linux: the privileged instructions patched and emulated, and the other calls it handles. *NativeSupport FastSWI On|Off turns the fast SWI entry (riscos-linux kernels) on or off, *NativeSupport FastFPA On|Off the fast FPA entry (FPEmulator's instructions), *NativeSupport SWIStubs On|Off the ROM's busiest SWIs made without a trap. *NativeSupport Reset starts the counts again. *NativeSupport Programs lists the programs started, with the words patched in each, or that it was left unpatched: NativeSupport$LeaveApps names programs (comma-separated: an application directory such as !RPCEmu, a file's leaf name, or the end of its path) whose image is left as it is when they start.\rSyntax: *NativeSupport [FastSWI On|Off|FastFPA On|Off|SWIStubs On|Off|Programs|Reset]"
 	.align	2
 flags:	.word	1				@ 32-bit compatible
 swi_names:

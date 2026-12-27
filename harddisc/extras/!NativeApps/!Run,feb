@@ -1,0 +1,8 @@
+| NativeApps: Configure's plug-in for the programs NativeSupport leaves
+| unpatched (NativeSupport$LeaveApps; saved in
+| <Choices$Write>.NativeSupport.LeaveApps, which riscos-support's NativeBoot
+| runs at start-up)
+Set NativeApps$Dir <Obey$Dir>
+IconSprites <NativeApps$Dir>.!Sprites
+WimpSlot -min 128k -max 128k
+BASIC -quit <NativeApps$Dir>.!RunImage %*0

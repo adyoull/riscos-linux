@@ -1,0 +1,9 @@
+| Big dynamic areas above 2GB (RISC OS is started with --highmem natively):
+| the rest stay below, where their programs expect them
+Set NativeSupport$DAPlace 1
+Set NativeSupport$High UnixLib,Shared,Cairo
+| Programs whose image NativeSupport leaves unpatched (NativeSupport$LeaveApps),
+| as Configure's NativeSupport plug-in saved them
+IfThere <IXFS$HardDisc4>.!Boot.Choices.NativeSupport.LeaveApps Then Obey <IXFS$HardDisc4>.!Boot.Choices.NativeSupport.LeaveApps
+RMLoad IXFS:$.opt.riscos.NativeSupport
+/<IXFS$HardDisc4>.!Boot
