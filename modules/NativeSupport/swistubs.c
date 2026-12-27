@@ -515,6 +515,17 @@ aeabi105_fix (unsigned base, unsigned len)
 void
 mod_service (regs *r)
 {
+  /* Service_ValidateAddress: r2..r3 in a dynamic area below 512MB, which
+     the kernel's check misses (low_da_covers, osmemory.c) */
+  if (r->r[1] == 0x6D)
+    {
+      if (low_da_covers (r->r[2], r->r[3]))
+	{
+	  r->r[1] = 0;
+	  ns.lowda++;
+	}
+      return;
+    }
   /* Service_ModulePreInit: r0 = the module, r2 its length (also for a
      ROM module started again, *RMReInit: the ROM's were done at the
      start) */
@@ -899,6 +910,9 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Directory reads: ", ns.getdents);
   line_out ("OS_Memory 0 calls: ", ns.mem0);
   line_out ("Access checks answered for PMP areas (OS_Memory 24, OS_ValidateAddress): ", ns.mem24);
+  line_out ("Dynamic areas below 512MB found valid (OS_Memory 24, Service_ValidateAddress): ", ns.lowda);
+  line_out ("Application space limit reads answered (OS_DynamicArea 26, 0): ", ns.aplread);
+  line_out ("26-bit code synchronised, left for Aemulor (traps): ", ns.sync_emul);
   line_out ("PMP (lite) SWIs: ", ns.pmp_swis);
   line_out ("PMP operations: ", ns.kpmp_ops);
   line_out ("Reporter SWIs ignored: ", ns.reports);
@@ -917,7 +931,7 @@ mod_command (int index, const char *tail, int argc)
       for (unsigned i = 0; i < nsyncwho; i++)
 	{
 	  struct syncwho *w = &syncwho[i];
-	  write0 (w->what == 'f' ? "  left (FileSwitch) " : w->what == 'd' ? "  left (data)       " : w->what == 'o' ? "  own               " : w->what == 's' ? "  program start     " : "  patched           ");
+	  write0 (w->what == 'f' ? "  left (FileSwitch) " : w->what == 'd' ? "  left (data)       " : w->what == 'o' ? "  own               " : w->what == 's' ? "  program start     " : w->what == 'e' ? "  left (26-bit)     " : "  patched           ");
 	  write_dec (w->n);
 	  write0 (" x, from &");
 	  write_hex8 (w->caller);

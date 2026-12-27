@@ -8,6 +8,62 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Aemulor runs: NativeSupport 0.55, MemMapEntries 0.06, RISC OS 5.31-58 (27 Dec 2026; riscos-support 1.0.0108-1, riscos-harddisc 1.0.0088-1, riscos-rom 5.31-58)
+
+Aemulor Pro 2.55 (Cortex-A72 build) starts on ROL and runs TechWriter
+7.11 under QEMU. Aemulor itself is unchanged. With 0.54 (below) its
+module started; these are what it needed next (traced with a debug
+module on the SWI vector, not kept).
+
+- **NativeSupport 0.55**
+  - OS_Memory 0 for an address with nothing mapped (mincore fails) gives
+    error &FC "Bad address", as the kernel's MemoryConvert does natively.
+    Aemulor asks about address 0 and took the page number it got as
+    something to unmap.
+  - 26-bit code is left unpatched: an AIF image whose header's address
+    mode isn't 32, and whatever Aemulor synchronises itself (the 26-bit
+    modules in its RMA). Patched, their MRS/MSR went to veneers that push
+    on the current stack, and a 26-bit task in SYS mode has sp = 0: the
+    veneer aborted, Aemulor's abort handler aborted again, and the ABT
+    stack ran out (the desktop hung at TechWriter's first start). Left,
+    they trap and are emulated from the signal, on Linux's stack.
+    `NativeSupport$Patch26` set brings back the old way. *NativeSupport:
+    "26-bit code synchronised, left for Aemulor (traps)".
+  - For RISC OS before 5.31-58 only (a rolled-back or not yet updated
+    ROM; OS_Byte 0's version string decides, once): ranges wholly inside
+    a dynamic area below 512MB are valid (Service_ValidateAddress, and
+    OS_Memory 24 answered &FF). 5.31-58's kernel checks them itself with
+    their real access, so it is left to it there.
+  - OS_DynamicArea 26 with r1 = 0 is answered here (the limit from
+    OS_ReadDynamicArea -1). Up to 5.31-57 the kernel set the limit to 0
+    on that "read"; 5.31-58 gives the same answer, so this stays for older
+    ROMs and changes nothing with the new one.
+- **MemMapEntries 0.06**: OS_SetMemMapEntries changing only a page's
+  protection level (address unchanged) is allowed anywhere (Aemulor sets
+  level 1 on 20 pages of its stacks); application space, which the module
+  won't move pages of, ends at its current maximum (OS_ReadDynamicArea -1,
+  not OS_DynamicArea 26, 0) instead of always at &20000000: Aemulor
+  lowers it to 28MB and has its own dynamic areas above.
+- **RISC OS 5.31-58** (`riscos-5.31-source`): OS_DynamicArea 26 with 0
+  reads the limit without changing it, refuses a limit below what
+  application space holds or above 512MB, as natively; OS_Memory 24 and
+  OS_ValidateAddress check ranges in address order, so dynamic areas
+  below the kernel's workspace and zero page are valid. See its CHANGELOG.
+- **Tested** under QEMU (Cortex-A72, 4 cores): Aemulor's module loads
+  (`*Modules26`: ABCLibrary, SharedCLibrary, IRQUtils, BASIC), its desktop
+  part, TechWriter on the icon bar, a document opened and typed into
+  (lower and upper case); with 5.31-58 and with 5.31-46. Two limits:
+  started immediately after `RMLoad` (before Aemulor's set-up callbacks
+  have finished), TechWriter hangs the desktop in Aemulor's abort handler
+  (also with the earlier test build); and once in three runs TechWriter
+  stopped with an abort while typing (seen with the test build on
+  5.31-46 too). `AemuExecute BASIC` still aborts. Without Aemulor:
+  desktop, Edit, Paint, Draw, BASIC, Wimp slots up to 60MB, `memmap.bas`
+  ("memmap ok"), LanManFS 3 copies byte-identical; `make check` 59
+  passed as before (`system` fails with this tree's modules and with
+  0.53 alike; three XPASS from the newer UnixLib). Photodesk not re-run:
+  no copy of it is on the test machines here. Not yet on a Pi.
+
 ### NativeSupport 0.54: a start-up that reads its own code (26 Dec 2026; not released on its own: in riscos-support 1.0.0108-1 with 0.55)
 
 Aemulor Pro 2.55 (the Cortex-A72 build) stopped in its module's start-up

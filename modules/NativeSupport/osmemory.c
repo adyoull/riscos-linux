@@ -270,6 +270,13 @@ os_memory0 (unsigned *R)
   for (unsigned n = 0; n < R[2]; n++, e += 3)
     {
       unsigned la = e[1];
+      /* (0.55) nothing mapped there: "Bad address" (&FC), as the kernel's
+	 MemoryConvert says for a logical address with no page. Aemulor
+	 asks about address 0 (the compatibility page) and takes a page
+	 number as "something is mapped at 0" */
+      unsigned char v;
+      if (lsys3 (SYS_mincore, la & ~0xfffu, 4096, (unsigned) &v) != 0)
+	return -1;
       unsigned pa = la >= 0x8000 && la < 0x20000000 ? app_phys (la) : la;
       if (r0 & 0x800)
 	e[0] = pa >> 12;
@@ -298,3 +305,71 @@ pmp_da22 (unsigned *R)
   return 1;
 }
 
+
+/* (0.55) Dynamic areas below &20000000. The kernel's CheckMemoryAccess
+   (OS_Memory 24, and OS_ValidateAddress through it) on RISC OS for Linux
+   adds its fixed ranges (HAL workspace, zero page, ROM, stacks) before
+   the dynamic areas, in increasing address order, so a range below the
+   first of those is a "gap" and comes out invalid even when it is a
+   dynamic area's memory. Areas are there only when a program asks for an
+   address (Aemulor: its heap, RMA and stacks at 28-48MB, after lowering
+   application space to 28MB), and OS_Heap 0 then fails "Can't initialise
+   heap" (InitHeap validates the block). 1 if lo..hi (hi exclusive) is
+   wholly in the used part of one such area. RISC OS 5.31-58 checks such
+   areas itself, in address order as natively (s.MemInfo), with their
+   real access: left to it there, so this is only for older ROMs (a
+   rolled-back ROM, or one not yet updated). */
+static int kernel_low_das = -1;
+
+static int
+kernel_checks_low_das (unsigned vcpu)
+{
+  if (kernel_low_das < 0)
+    {
+      /* OS_Byte 0, 0: "RISC OS 5.31-58 (27 Dec 2026)" as an error */
+      unsigned saved = *(volatile unsigned *) (vcpu + 24);
+      regs b = {{ 0, 0 }};
+      oserror *e = swix_regs (0x06, &b);
+      *(volatile unsigned *) (vcpu + 24) = saved;
+      int fixed = 0;
+      if (e)
+	{
+	  const char *m = e->errmess;
+	  unsigned i = 0;
+	  while (i < 200 && m[i] && !(m[i] >= '0' && m[i] <= '9'))
+	    i++;
+	  unsigned major = 0, minor = 0, build = 0;
+	  while (m[i] >= '0' && m[i] <= '9')
+	    major = major * 10 + (m[i++] - '0');
+	  if (m[i] == '.')
+	    for (i++; m[i] >= '0' && m[i] <= '9'; i++)
+	      minor = minor * 10 + (m[i] - '0');
+	  if (m[i] == '-')
+	    for (i++; m[i] >= '0' && m[i] <= '9'; i++)
+	      build = build * 10 + (m[i] - '0');
+	  fixed = major > 5 || (major == 5 && (minor > 31 || (minor == 31 && build >= 58)));
+	}
+      kernel_low_das = fixed;
+    }
+  return kernel_low_das;
+}
+
+static int
+low_da_covers (unsigned lo, unsigned hi)
+{
+  if (hi <= lo)
+    hi = lo + 1;
+  if (lo < 0x8000u || hi > 0x20000000u)
+    return 0;
+  unsigned vcpu = get_tls ();
+  if (kernel_checks_low_das (vcpu))
+    return 0;
+  unsigned saved = *(volatile unsigned *) (vcpu + 24);
+  regs l = {{ 20, lo }};			/* OS_DynamicArea 20: locate */
+  int ok = !swix_regs (0x66, &l) && l.r[0] == 0;
+  regs d = {{ 2, l.r[1] }};
+  ok = ok && !swix_regs (0x66, &d)
+       && lo >= d.r[3] && hi - d.r[3] <= d.r[2];
+  *(volatile unsigned *) (vcpu + 24) = saved;
+  return ok;
+}

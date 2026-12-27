@@ -242,6 +242,32 @@ cao (void)
   return r.r[1];
 }
 
+/* (0.55) Whether a return address is in Aemulor (the 26-bit emulator's
+   module), looked up each time (it can be reloaded) */
+static int
+patch26 (void)
+{
+  unsigned vcpu = get_tls ();
+  unsigned saved = *(volatile unsigned *) (vcpu + 24);
+  regs v = {{ (unsigned) "NativeSupport$Patch26", 0, -1, 0, 0 }};
+  swix_regs (OS_ReadVarVal, &v);
+  *(volatile unsigned *) (vcpu + 24) = saved;
+  return v.r[2] != 0;			/* (set: patched as before 0.55) */
+}
+
+static int
+by_emulator (unsigned a)
+{
+  if (a < 0x20000000u || patch26 ())
+    return 0;
+  unsigned vcpu = get_tls ();
+  unsigned saved = *(volatile unsigned *) (vcpu + 24);
+  regs m = {{ 18, (unsigned) "Aemulor" }};
+  int have = !swix_regs (0x1E, &m);		/* OS_Module 18 */
+  *(volatile unsigned *) (vcpu + 24) = saved;
+  return have && m.r[3] && a - m.r[3] < *(volatile unsigned *) (m.r[3] - 4);
+}
+
 static void
 sync_patch (unsigned lo, unsigned hi)
 {
@@ -287,6 +313,30 @@ sync_patch (unsigned lo, unsigned hi)
      Linux had 123 of them in 15 modules, and under QEMU it stopped at
      once. Code in a buffer that is run after all still works, through
      the traps. */
+  /* (0.55) 26-bit code, run by Aemulor's emulation, not by the
+     processor in 32-bit modes: a 26-bit program's image (its AIF header's
+     address mode not 32), and anything Aemulor synchronises itself (the
+     26-bit modules it loads into its RMA, at 33-48MB). Patched, their
+     MRS/MSR became branches to this module's veneers, which push on the
+     stack of the mode they're in: with a 26-bit task's sp (0 in SYS mode)
+     that aborted, Aemulor's abort handler aborted again and the ABT stack
+     ran out ("Yes" to running TechWriter 7.11 under Aemulor). Left, such
+     an instruction traps and is done from the signal, on Linux's stack. */
+  if (lo <= 0x8000u && hi > 0x8034u && aif_end ()
+      && (*(volatile unsigned *) 0x8030u & 0xff) != 32 && !patch26 ())
+    {
+      ns.sync_emul++;
+      syncwho_note ('e', swis_ret (ns_sync_caller), 0x8000u, lo, hi);
+      ns_sync_caller = 0;
+      return;
+    }
+  if (by_emulator (swis_ret (ns_sync_caller)))
+    {
+      ns.sync_emul++;
+      syncwho_note ('e', swis_ret (ns_sync_caller), cao (), lo, hi);
+      ns_sync_caller = 0;
+      return;
+    }
   if (hi <= 0x20000000u && !(lo <= 0x8000u && hi > 0x8014u))
     {
       /* Elsewhere in application space: what a program or BASIC wrote
@@ -606,6 +656,8 @@ write_fixed (unsigned swi, unsigned *r, unsigned lo, unsigned len,
 /* The few SWIs answered here, from the SWI vector (ns_swi_vector,
    header.s, which passes the rest on): r[0..12] the caller's registers,
    r[13] the return address. 1 if done (V in SPSR_svc as set here). */
+static const struct { int errnum; char errmess[12]; } bad_address_block = { 0xFC, "Bad address" };
+
 int ns_swi_c (unsigned *r);
 int
 ns_swi_c (unsigned *r)
@@ -657,15 +709,31 @@ ns_swi_c (unsigned *r)
 	  /* CheckMemoryAccess in a PMP area: answered from what is mapped
 	     there (the kernel's page tables don't know: kpmp_logop) */
 	  int f = kpmp_access (r[1], r[2]);
+	  if (f < 0 && low_da_covers (r[1], r[2]))
+	    f = 0xff, ns.lowda++;	/* (0.55) all R/W, as an area's own pages */
 	  if (f < 0)
 	    return 0;
 	  r[1] = (unsigned) f;
 	  ns.mem24++;
 	  break;
 	}
-      if (!os_memory0 (r))
-	return 0;
-      ns.mem0++;
+      {
+	int m0 = os_memory0 (r);
+	if (!m0)
+	  return 0;
+	ns.mem0++;
+	if (m0 < 0)
+	  {
+	    r[0] = (unsigned) &bad_address_block;
+	    if (!(swi & 0x20000))
+	      {
+		r[13] = (unsigned) ns_generr + 4;
+		return 0;
+	      }
+	    *spsr |= CPSR_V;
+	    return 1;
+	  }
+      }
       break;
     case 0x3A:			/* OS_ValidateAddress, the same way */
       {
@@ -729,6 +797,26 @@ ns_swi_c (unsigned *r)
 	}
       return 0;
     case 0x66:			/* OS_DynamicArea */
+      if (r[0] == 26 && r[1] == 0)
+	{
+	  /* (0.55) reading the application space limit: answered here.
+	     The kernel's (c.LinuxC do_DynArea_AplSpaceLimit, to 5.31-57)
+	     sets the limit to the 0 it is given, and the next task switch
+	     can't map the slot (SIGBUS in the old one: the desktop hung
+	     after anything read it). The limit is the top of application
+	     space's maximum size (OS_ReadDynamicArea -1). RISC OS 5.31-58
+	     reads it without changing it, and gives the same answer, so
+	     this stays for older ROMs and changes nothing there. */
+	  unsigned saved = *(volatile unsigned *) (vcpu + 24);
+	  regs q = {{ -1u }};
+	  int bad = swix_regs (0x5C, &q) != 0;
+	  *(volatile unsigned *) (vcpu + 24) = saved;
+	  if (bad)
+	    return 0;
+	  r[1] = q.r[2] + 0x8000;
+	  ns.aplread++;
+	  break;
+	}
       if (r[0] == 1)
 	rom_pmp_dirty = 1;		/* removing one: look again next time */
       if (r[0] == 0)

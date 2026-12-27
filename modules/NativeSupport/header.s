@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"NativeSupport"
-help:	.asciz	"NativeSupport\t0.54 (26 Dec 2026) RISC OS for Linux, native"
+help:	.asciz	"NativeSupport\t0.55 (27 Dec 2026) RISC OS for Linux, native"
 	.align	2
 commands:
 	.asciz	"NativeSupport"
@@ -58,7 +58,8 @@ swi_err:
 	.asciz	"NativeSupport isn't active, or the SWI came from Thumb code"
 	.align	2
 
-@ Service calls (RISC OS 4 style table): Service_DynamicAreaCreate (&90)
+@ Service calls (RISC OS 4 style table): Service_ValidateAddress (&6D: low
+@ dynamic areas, osmemory.c), Service_DynamicAreaCreate (&90)
 @ and _Remove (&91), for fault reports, and Service_ModulePreInit (&B9).
 	.word	service_table - module_start
 service:
@@ -66,12 +67,14 @@ service:
 	teq	r1, #0xB9
 	teqne	r1, #0x90
 	teqne	r1, #0x91
+	teqne	r1, #0x6D
 	movne	pc, lr
 service_handler:
 	b	cm_service
 service_table:
 	.word	0				@ flags
 	.word	service_handler - module_start
+	.word	0x6D
 	.word	0x90
 	.word	0x91
 	.word	0xB9

@@ -333,6 +333,29 @@ park (unsigned page, unsigned addr, int keep_source)
   return 1;
 }
 
+/* (0.06) The top of application space now: its maximum size, from
+   OS_ReadDynamicArea -1 (Aemulor lowers the limit to 28MB with
+   OS_DynamicArea 26 and puts dynamic areas of its own above, at fixed
+   addresses below &20000000: those are dynamic areas, not application
+   space). Not OS_DynamicArea 26 with r1 = 0: on RISC OS for Linux up to
+   5.31-57 that "read" sets the limit to 0 (c.LinuxC
+   do_DynArea_AplSpaceLimit), and the next task switch fails to map the
+   slot. A SWI from the SWI vector changes the caller's saved PSR in the
+   vcpu, which the return uses: kept. */
+static unsigned get_tls (void);
+static unsigned
+app_top (void)
+{
+  unsigned vcpu = get_tls ();
+  unsigned saved = RD (vcpu + 24);
+  regs r = {{ -1u }};
+  unsigned top = swix_regs (0x5C /* OS_ReadDynamicArea */, &r)
+		 || r.r[2] + APP_LO < APP_LO || r.r[2] + APP_LO > APP_HI
+		 ? APP_HI : r.r[2] + APP_LO;
+  *(volatile unsigned *) (vcpu + 24) = saved;
+  return top;
+}
+
 ERROR_BLOCK (bad_page, 0x1C3, "Bad page number (MemMapEntries)");
 ERROR_BLOCK (app_space, 0x1C4, "MemMapEntries can't move pages of application space");
 ERROR_BLOCK (no_room, 0x1C5, "MemMapEntries: no room for the page move");
@@ -384,14 +407,17 @@ do_set (struct entry *list)
   /* look at it all first: nothing is moved if any of it is wrong */
   if (++serial == 0)
     serial = 1;
+  unsigned app_hi = app_top ();
   for (unsigned i = 0; i < n; i++)
     {
       struct entry *e = &list[i];
       if (e->page >= npages || where[e->page] == GONE)
 	return ERR (bad_page);
       unsigned to = e->addr, from = where[e->page];
-      if ((to != -1u && (to & (PAGE - 1))) || (to >= APP_LO && to < APP_HI)
-	  || (!(from & PARKED) && from >= APP_LO && from < APP_HI))
+      if (to == from)
+	continue;			/* (0.06) its level only: anywhere */
+      if ((to != -1u && (to & (PAGE - 1))) || (to >= APP_LO && to < app_hi)
+	  || (!(from & PARKED) && from >= APP_LO && from < app_hi))
 	{
 	  count.refused++;
 	  return ERR (app_space);

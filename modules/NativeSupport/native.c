@@ -114,6 +114,7 @@ typedef unsigned char uint8_t;
 #define SYS_rt_sigprocmask	175
 #define SYS_mmap2		192
 #define SYS_getdents64		217
+#define SYS_mincore		219
 #define SYS_clock_gettime	263
 #define SYS_fallocate		352
 #define SYS_memfd_create	385
@@ -163,7 +164,7 @@ static struct
   unsigned cp15_barriers, cp15_rewritten, abtdump_sw;
   unsigned da_low, da_high, da_over;
   int tchk_ok;
-  unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24,
+  unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24, lowda, aplread, sync_emul,
     pmp_swis, ioc, aborts, kpmp_ops, reports, sync_jit, aeabi105, mask_freed, mask_blocked,
     selfread;
 } ns;
