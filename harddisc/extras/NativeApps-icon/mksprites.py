@@ -2,8 +2,8 @@
 """NativeApps (Configure's NativeSupport plug-in): its sprite files from
 nativeapps-icon.png.
 
-Copied from the owner's sprite tool, mksprites.py, from another of his projects (
-sprite tool, the owner's, BSD-2-Clause) and changed only where this needs
+Copied from the owner's sprite tool (mksprites.py, from another of his
+projects, BSD-2-Clause) and changed only where this needs
 it: the source picture, the sprite names and sizes (a Configure plug-in's),
 no Splash, and a check that the picture's background is transparent.
 
