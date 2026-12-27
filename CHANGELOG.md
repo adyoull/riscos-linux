@@ -6,6 +6,58 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-58 (built 27 Dec 2026)
+
+5.31-51 to 5.31-57 were test builds of per-task dynamic area paging
+(the `da-paging-test` branch), not packaged; none of that is here.
+This build is 5.31-50 plus the two changes below, found getting Aemulor
+2.55 (the 26-bit emulator) to run.
+
+- **OS_DynamicArea 26 with r1 = 0 reads the application space limit
+  and leaves it alone** (`Kernel/c/LinuxC` do_DynArea_AplSpaceLimit).
+  It stored the 0 it was given as the new limit, so the next task
+  switch's mmap of the slot (size limit - &8000) failed with ENOMEM and
+  the old task's slot stayed mapped: SIGBUS in a loop, a grey hung
+  desktop (Aemulor's start-up reads the limit). As natively
+  (`s.ChangeDyn` DynArea_AplSpaceLimit): r1 = 0 or the current value
+  returns at once; a new limit above the hard limit (AplWorkMaxSize,
+  512MB) is "Parameters not recognised" (before, the mmap decided); one
+  below AplWorkSize (what application space holds now) is "Overlapping
+  areas" (before, only other tasks' slots were checked); r1 out is the
+  old limit.
+- **OS_Memory 24 (and OS_ValidateAddress through it) checks every range
+  in address order** (`Kernel/s/MemInfo` CheckMemoryAccess, Linux
+  branch). Dynamic areas were added after all the fixed ranges, so an
+  area below the kernel's workspace (&20100000: Aemulor's heap, RMA and
+  stacks at 28-48MB, made at chosen addresses after lowering the limit)
+  came out as a gap: invalid, and OS_Heap 0 there failed "Can't
+  initialise heap". Now: application space, areas below HALWorkspace,
+  HALWorkspace, zero page, Kbuffs, the cursor chunk, the ROM, areas up
+  to the processor stacks, the stacks, areas above. The area walk stops
+  at r7 on Linux as it stops at IOAllocLimit natively (the macro's
+  `PagedMemory` conditions take `:LOR: Linux`; nothing changes for
+  other machines). Zero page was also out of order (after the cursor
+  chunk, though below Kbuffs), so a range in it came out invalid; it is
+  now valid (privileged read/write, user read: &DD), and the stacks are
+  checked for a range starting below them too.
+- **Tested** (QEMU Cortex-A72, test program Test.T58, with NativeSupport
+  0.53, which doesn't answer these itself, and 0.55): the limit read
+  twice is &20000000 both times and equals OS_ReadDynamicArea -1's
+  maximum + &8000, and the desktop carries on (Edit, Paint, Draw
+  started); &A7000 (below an &A8000 slot) refused "Overlapping areas";
+  &20001000 refused "Parameters not recognised"; lowering to &1C00000
+  and back works; lowering to &1C00000 with a 40MB slot refused; an
+  area made at &1E00000 is &00FF (all read/write) to OS_Memory 24 and
+  valid to OS_ValidateAddress, and OS_Heap 0 and 2 work in it; app
+  space &FF, zero page &DD (valid), Kbuffs and HAL workspace &DD, ROM
+  &55, an RMA block &FF, the SVC stack &44CC, unmapped addresses
+  invalid. 40MB and 60MB Wimp slots filled in a task window. Aemulor
+  2.55 with TechWriter 7.11 (NativeSupport 0.55, MemMapEntries 0.06)
+  starts and types. LanManFS 3: connect, list, 2.5MB copied both ways
+  byte-identical. riscos-linux's tests (qemu-arm-riscos) the same with
+  this ROM as with 5.31-47 (59 passed; `system` fails with both). The
+  ROM's modules the same as 5.31-50's.
+
 ## 5.31-50 (built 23 Dec 2026)
 
 - **Freed mmap blocks and thread stacks give their address space back**

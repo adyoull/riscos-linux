@@ -524,12 +524,20 @@ struct AplSpaceLimit_result {
 extern const char ErrorBlock_BadParameters[];
 extern const char ErrorBlock_OverlappingAreas[];
 
+// OS_DynamicArea 26: r1 = the new application space limit (the top
+// address, exclusive), or 0 to read it; the old limit comes back. As
+// s.ChangeDyn's DynArea_AplSpaceLimit natively. (5.31-58) A read (r1 = 0)
+// leaves the limit alone: it set it to 0, and the next task switch's
+// mmap(&8000, 0 - &8000) then failed, leaving the old task's slot mapped
+// (SIGBUS: Aemulor's start-up reads the limit). And as natively: not
+// above the hard limit (AplWorkMaxSize in hdr.KernelWS, 512MB) and not
+// below what application space now holds (AplWorkSize).
 __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void *r0, uintptr_t limit) {
   struct AplSpaceLimit_result result;
   result.error = r0;
   result.limit = AplWorkMaxSize;
   if (limit && limit != result.limit) {
-    if ((limit << (sizeof(limit) * 8 - 12)) || limit < 0x8000 + PageSize) {
+    if ((limit << (sizeof(limit) * 8 - 12)) || limit < 0x8000 + PageSize || limit > 0x20000000) {
       result.error = ErrorBlock_BadParameters;
       return result;
     }
@@ -541,6 +549,10 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
         return result;
       }
     } else {
+      if (limit < AplWorkSize) {
+        result.error = ErrorBlock_OverlappingAreas;
+        return result;
+      }
       for(int i = MaxInterrupts - 1; i > 0; --i) {
         if ((limit - 0x8000) / PageSize < AMBControl_ws[i]) {
           result.error = ErrorBlock_OverlappingAreas;
@@ -549,8 +561,8 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
       }
       munmap(limit, result.limit - limit);
     }
+    AplWorkMaxSize = limit;
   }
-  AplWorkMaxSize = limit;
   return result;
 }
 

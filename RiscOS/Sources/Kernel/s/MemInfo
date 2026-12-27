@@ -2415,6 +2415,10 @@ CheckMemoryAccess ROUT
       ]
         MEND
 
+; (5.31-58) Linux: the walk stops at the first area at or above r7, which
+; the caller sets (and checks r1 against first): dynamic areas can lie
+; below, between and above the kernel's fixed ranges here, and every range
+; has to be added in increasing address order. Natively r7 is IOAllocLimit.
         MACRO
         CheckMemoryAccess_DynamicAreas
         ; Dynamic areas
@@ -2440,7 +2444,7 @@ CheckMemoryAccess ROUT
         ADD     r3, r8, #DynArea_AddrLookupSize
         CMP     r3, r2
         BHI     %F90 ; Hit end of search area
-      [ PagedMemory
+      [ PagedMemory :LOR: Linux
         CMP     r3, r7
         BLO     %BT21
         ; Hit end of DA area and wandered into IO area
@@ -2455,7 +2459,7 @@ CheckMemoryAccess ROUT
         ; IOAllocLimit
         LDR     r3, [r9, #DANode_Base]
         LDR     r6, [r9, #DANode_Flags]
-      [ PagedMemory
+      [ PagedMemory :LOR: Linux
         CMP     r3, r7
         BHS     %FT30
       ]
@@ -2550,6 +2554,20 @@ CheckMemoryAccess ROUT
         BL      CMA_AddRange
         ASSERT  HALWorkspace >= CAMTop
   ]
+  [ Linux
+        ; (5.31-58) Dynamic areas below the kernel's workspace first: a
+        ; program can ask for an area at an address there, as on other
+        ; machines (Aemulor puts its heap, RMA and stacks at 28-48MB after
+        ; lowering application space). They were checked only after the
+        ; fixed ranges above them, so came out as a gap: invalid, and
+        ; OS_Heap 0 in such an area failed "Can't initialise heap".
+        LDR     r7, =HALWorkspace
+        CMP     r1, r7
+        BHS     %FT20
+        CheckMemoryAccess_DynamicAreas
+        LDR     r10, =ZeroPage
+20
+  ]
         LDR     r3, =HALWorkspace
         LDR     r4, [r10, #HAL_WsSize]
         LDR     r5, =CMA_HALWorkspace
@@ -2599,6 +2617,16 @@ CheckMemoryAccess ROUT
 60
   [ :LNOT: Linux
         ASSERT  KbuffsBaseAddress > UNDStackAddress
+  |
+        ; (5.31-58) zero page (ProcVecs) lies between the old stack places
+        ; and Kbuffs here: added in its place in address order (it was
+        ; added after CursorChunk, so a range in it came out invalid)
+        ASSERT  ZeroPage > HALWorkspace
+        ASSERT  KbuffsBaseAddress > ZeroPage
+        LDR     r3, =ZeroPage
+        LDR     r4, =16*1024
+        LDR     r5, =CMA_ZeroPage
+        BL      CMA_AddRange
   ]
         LDR     r3, =KbuffsBaseAddress
         LDR     r4, =(KbuffsSize + &FFF) :AND: &FFFFF000
@@ -2690,27 +2718,31 @@ CheckMemoryAccess ROUT
   ]
         ; Finally, high processor vectors/relocated zero page
         ASSERT  ProcVecs = ZeroPage
-      [ ZeroPage > 0
+      [ ZeroPage > 0 :LAND: :LNOT: Linux
         MOV     r3, r10
         LDR     r4, =16*1024
         LDR     r5, =CMA_ZeroPage
         BL      CMA_AddRange
       ]
   [ Linux
-        ASSERT  ROM > ZeroPage
+        ASSERT  ROM > CursorChunkAddress
         LDR     r3, =ROM
         LDR     r4, =OSROM_ImageSize*1024
         LDR     r5, =CMA_ROM
         BL      CMA_AddRange
 
-        ; The processor stacks, above 2GB as on other machines (hdr.KernelWS).
-        ; Ranges must be added in increasing order, and dynamic areas may lie
-        ; on either side of the stacks (Linux places some above 2GB), so the
-        ; stacks are added only for a range that starts at or above them,
-        ; before the dynamic areas (the DA scan then carries on above them).
+        ; (5.31-58) Then the dynamic areas between the ROM and the
+        ; processor stacks, the stacks, and the areas above them, each in
+        ; address order (Linux places some areas above 2GB). Before, the
+        ; stacks were added only for a range starting at or above them.
+        LDR     r7, =IRQStackAddress
+        CMP     r1, r7
+        BHS     %FT84
+        CheckMemoryAccess_DynamicAreas
+        LDR     r10, =ZeroPage
+84
+        ; The processor stacks, above 2GB as on other machines (hdr.KernelWS)
         LDR     r3, =IRQStackAddress
-        CMP     r1, r3
-        BLO     %FT85
         LDR     r4, =IRQStackSize
         LDR     r5, =CMA_IRQStack
         BL      CMA_AddRange
@@ -2729,8 +2761,8 @@ CheckMemoryAccess ROUT
         LDR     r4, =UNDStackSize
         LDR     r5, =CMA_UNDStack
         BL      CMA_AddRange
-85
-        ; Finally dynamic areas
+        ; Finally the dynamic areas above the stacks
+        MVN     r7, #0
         CheckMemoryAccess_DynamicAreas
   ]
 90
