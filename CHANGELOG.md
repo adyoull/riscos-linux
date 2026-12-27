@@ -182,7 +182,7 @@ already be left alone (NativeSupport$Leave, 0.45), programs couldn't.
   keeping names programs added themselves (shown on its note line);
   Adjust keeps the window open, Adjust on Cancel puts back the list as
   saved. Its icon is the owner's artwork (`harddisc/extras/NativeApps-icon`,
-  made into sprites by the owner's sprite tool (mksprites.py), 32bpp with alpha masks).
+  made into sprites by Strada's mksprites.py, 32bpp with alpha masks).
 - **Tested** in the native test VM (qemu-system-aarch64 Cortex-A72, ROL
   natively, RISC OS 5.31-58, released RPCEmu 2.0.0.98 !RunImage):
   - Variable unset: the patch counts are 0.55's (115 words in new code:

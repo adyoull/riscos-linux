@@ -5,8 +5,9 @@ nativeapps-icon.png came from the owner (Andrew Youll, 27 Dec 2026), as
 supplied: a monitor of glowing 0s with three orange 1s and a sticking
 plaster across its corner. Its background is transparent.
 
-mksprites.py (the owner's sprite tool, from another of his projects,
-BSD-2-Clause; see its docstring for what was changed) makes the plug-in's sprite files from it:
+mksprites.py (copied from riscos-webkit's package/minibrowser/icon/
+mksprites.py, Strada's sprite tool, BSD-2-Clause; see its docstring for
+what was changed) makes the plug-in's sprite files from it:
 
   python3 -I harddisc/extras/NativeApps-icon/mksprites.py 'harddisc/extras/!NativeApps'
 
