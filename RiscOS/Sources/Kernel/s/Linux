@@ -23,6 +23,7 @@
         IMPORT  do_DynArea_AlterFile
         IMPORT  __HAL_hwcap
         IMPORT  __HAL_rampages
+        IMPORT  __HAL_cacheinfo
         IMPORT  do_PMP_PhysOp
         IMPORT  do_PMP_LogOp
         IMPORT  do_PMP_Resize
@@ -116,11 +117,77 @@ SyncCodeAreasRange
         LDR     pc, =do_IMB
         Pull    "a1-a4, ip, pc"
 
+; The IMB_Range ARMop: a1 = start, a2 = end (exclusive). do_IMB's first
+; argument is unused (it's the SWI's flags), so the range goes in a2, a3
+; (5.31-59: they were passed one register early, so the range was wrong).
+; Also the ICache_InvalidateRange and Cache_CleanInvalidateRange ARMops:
+; Linux's cacheflush cleans the data cache and invalidates the
+; instruction cache over the range, which is what those ask for.
 do_IMB_Range
         Push    "a1-a4, ip, lr"
+        MOV     a3, a2
+        MOV     a2, a1
         MOV     lr, pc
         LDR     pc, =do_IMB
         Pull    "a1-a4, ip, pc"
+
+; (5.31-59) The IMB_List ARMop: a1 -> (start, end) pairs, a2 -> the end of
+; the list, a3 = the total size (unused here)
+do_IMB_List
+        Push    "a1-a4, v1, v2, ip, lr"
+        MOV     v1, a1
+        MOV     v2, a2
+10
+        CMP     v1, v2
+        Pull    "a1-a4, v1, v2, ip, pc", HS
+        LDMIA   v1!, {a2, a3}
+        MOV     lr, pc
+        LDR     pc, =do_IMB
+        B       %BT10
+
+; (5.31-59) The barrier ARMops (DSB_ReadWrite, DSB_Write, DSB_Read,
+; DMB_ReadWrite, DMB_Write, DMB_Read): real barriers, which a Linux program
+; may use. SY for all: the LD and ST forms differ between ARMv7 and ARMv8.
+; Flags are preserved (s.Kernel's DSB macro relies on that).
+DSB_Op
+        DCI     &F57FF04F               ; DSB SY
+        MOV     pc, lr
+
+DMB_Op
+        DCI     &F57FF05F               ; DMB SY
+        MOV     pc, lr
+
+; (5.31-59) The Cache_RangeThreshold ARMop: a1 = the range size above
+; which a caller should use a whole-cache operation instead: the level 1
+; data cache's size (it was NullOp, which gave back a1 as it was).
+Cache_RangeThreshold_Linux
+        LDR     a1, =ZeroPage
+        LDR     a1, [a1, #DCache_RangeThreshold]
+        MOV     pc, lr
+
+; (5.31-59) The Cache_Examine ARMop, for OS_PlatformFeatures 33 (it was 0,
+; so the call jumped to address 0: "abort on instruction fetch at &0").
+; In:  r1 = cache level (0-based)
+; Out: r0 = type (1 instruction, 2 data, 3 split, 4 unified, 0 none)
+;      r1 = D line length, r2 = D size, r3 = I line length, r4 = I size
+;      r0-r4 = 0 if there's no such level
+; From the HAL, which read Linux's sysfs before RISC OS started (c.Main,
+; read_cacheinfo). ip corrupted (as by the ARMop macro).
+Cache_Examine_Linux
+        CMP     r1, #ROL_CacheLevels
+        MOVHS   r0, #0
+        MOVHS   r1, #0
+        MOVHS   r2, #0
+        MOVHS   r3, #0
+        MOVHS   r4, #0
+        MOVHS   pc, lr
+        LDR     ip, =__HAL_cacheinfo
+        ADD     r1, r1, r1, LSL #2      ; 5 words a level
+        ADD     ip, ip, r1, LSL #2
+        LDMIA   ip, {r0-r4}
+        MOV     pc, lr
+
+ROL_CacheLevels *       7               ; as HAL_CACHE_LEVELS in the HAL's c.Main
 
 SyncCodeAreasFull
 do_IMB_Full
@@ -176,14 +243,59 @@ ARM_Analyse
         LDR     a2, =ZeroPage
         STR     a1, [a2, #ProcessorFlags]
 
+        ; Every ARMop slot is filled (5.31-59: Cache_Examine and others
+        ; were left 0, so a call jumped to address 0). Linux keeps the
+        ; data caches coherent, and does the cache and TLB maintenance for
+        ; its page tables, so the data cache and TLB operations are no-ops;
+        ; those that also do the instruction cache (natively,
+        ; CleanInvalidate and Invalidate do both) go to Linux's
+        ; cacheflush (do_IMB);
+        ; the barriers are real; MMU_* are never needed here (UND_Op, to
+        ; catch a caller).
         ADR     a1, NullOp
         STR     a1, [a2, #Proc_Cache_CleanAll]
-        STR     a1, [a2, #Proc_Cache_CleanInvalidateAll]
-        STR     a1, [a2, #Proc_Cache_InvalidateAll]
-        STR     a1, [a2, #Proc_Cache_RangeThreshold]
+        STR     a1, [a2, #Proc_Cache_CleanRange]
+        STR     a1, [a2, #Proc_Cache_InvalidateRange]
         STR     a1, [a2, #Proc_TLB_InvalidateAll]
         STR     a1, [a2, #Proc_TLB_InvalidateEntry]
+
+        ADR     a1, Cache_RangeThreshold_Linux
+        STR     a1, [a2, #Proc_Cache_RangeThreshold]
+
+        ADR     a1, Cache_Examine_Linux
+        STR     a1, [a2, #Proc_Cache_Examine]
+
+        ADR     a1, DSB_Op
+        STR     a1, [a2, #Proc_DSB_ReadWrite]
         STR     a1, [a2, #Proc_DSB_Write]
+        STR     a1, [a2, #Proc_DSB_Read]
+        ADR     a1, DMB_Op
+        STR     a1, [a2, #Proc_DMB_ReadWrite]
+        STR     a1, [a2, #Proc_DMB_Write]
+        STR     a1, [a2, #Proc_DMB_Read]
+
+        ADR     a1, do_IMB_Range
+        STR     a1, [a2, #Proc_Cache_CleanInvalidateRange]
+        STR     a1, [a2, #Proc_ICache_InvalidateRange]
+        ADR     a1, do_IMB_Full
+        STR     a1, [a2, #Proc_ICache_InvalidateAll]
+        STR     a1, [a2, #Proc_Cache_CleanInvalidateAll]
+        STR     a1, [a2, #Proc_Cache_InvalidateAll]
+        ADR     a1, do_IMB_List
+        STR     a1, [a2, #Proc_IMB_List]
+
+        ; The level 1 caches, where s.ARMops keeps them (ARM_Analyse_Fast),
+        ; from the same place as Cache_Examine
+        LDR     a3, =__HAL_cacheinfo
+        LDR     a1, [a3, #1*4]
+        STRB    a1, [a2, #DCache_LineLen]
+        LDR     a1, [a3, #2*4]
+        STR     a1, [a2, #DCache_Size]
+        STR     a1, [a2, #DCache_RangeThreshold]
+        LDR     a1, [a3, #3*4]
+        STRB    a1, [a2, #ICache_LineLen]
+        LDR     a1, [a3, #4*4]
+        STR     a1, [a2, #ICache_Size]
 
         ADR     a1, UND_Op
         STR     a1, [a2, #MMU_PCBTrans]

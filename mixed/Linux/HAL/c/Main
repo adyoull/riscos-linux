@@ -760,6 +760,138 @@ static void read_ramsize(void) {
   }
 }
 
+// (5.31-59) The processor's caches, for OS_PlatformFeatures 33 (the
+// kernel's Cache_Examine ARMop): for each cache level from 0 (Linux's level
+// 1), five words as RISC OS's kernel gives them: the type (1 instruction,
+// 2 data, 3 split, 4 unified, 0 none), the data line length and size, the
+// instruction line length and size (for a unified cache, both are the
+// unified cache's). RISC OS's kernel reads CLIDR and CCSIDR for these,
+// which a Linux program can't (CTR can't be read either on a 32-bit ARM
+// kernel), so they come from Linux's sysfs
+// (/sys/devices/system/cpu/cpu0/cache/index*), read before RISC OS starts:
+//  - from ROL_CACHEINFO in the environment, which riscos-support's init
+//    (1.0.0111-1 on) sets from sysfs, as RISC OS runs in its own root
+//    without /sys: one item per cache, <level><D|I|U>:<size>:<line>,
+//    comma-separated, e.g. "1D:32768:64,1I:49152:64,2U:1048576:64";
+//  - else from /sys itself, where it can be seen (RISC OS run by hand);
+//  - else level 0 is given as split 32K caches with 64-byte lines, which
+//    every processor RISC OS on Linux runs on has or exceeds.
+#define HAL_CACHE_LEVELS 7
+unsigned __HAL_cacheinfo[HAL_CACHE_LEVELS * 5];
+
+// One cache: level from 1, type 1 instruction, 2 data, 4 unified
+static bool add_cache(unsigned level, unsigned type, unsigned size, unsigned line) {
+  if (level < 1 || level > HAL_CACHE_LEVELS || !size || !line) return false;
+  if (type != 1 && type != 2 && type != 4) return false;
+  unsigned *c = __HAL_cacheinfo + (level - 1) * 5;
+  c[0] |= type;
+  if (type != 1) { c[1] = line; c[2] = size; }
+  if (type != 2) { c[3] = line; c[4] = size; }
+  return true;
+}
+
+// A decimal number, with an optional K or M after it; *s moves past it
+static unsigned cache_number(const char **s) {
+  unsigned v = 0;
+  while (**s >= '0' && **s <= '9') v = v * 10 + (*(*s)++ - '0');
+  if (**s == 'K') { v <<= 10; ++*s; }
+  else if (**s == 'M') { v <<= 20; ++*s; }
+  return v;
+}
+
+static unsigned cache_type(char c) {
+  return c == 'I' ? 1 : c == 'D' ? 2 : c == 'U' ? 4 : 0;
+}
+
+// ROL_CACHEINFO, from init
+static bool cacheinfo_from_env(void) {
+  static const char name[] = "ROL_CACHEINFO=";
+  bool found = false;
+  for (char **e = environ; *e; ++e) {
+    int i = 0;
+    while (name[i] && (*e)[i] == name[i]) ++i;
+    if (name[i]) continue;
+    const char *s = *e + i;
+    while (*s) {
+      unsigned level = cache_number(&s);
+      unsigned type = cache_type(*s);
+      if (*s) ++s;
+      if (*s == ':') ++s;
+      unsigned size = cache_number(&s);
+      if (*s == ':') ++s;
+      unsigned line = cache_number(&s);
+      if (add_cache(level, type, size, line)) found = true;
+      while (*s && *s != ',') ++s;      // anything unexpected: the next item
+      if (*s == ',') ++s;
+    }
+    break;
+  }
+  return found;
+}
+
+// Reads a small sysfs file into b (NUL-terminated); its length, or -1
+static int read_small(const char *name, char *b, int size) {
+  int fd = ix_open(name, ix_O_RDONLY | ix_O_CLOEXEC, 0);
+  if (fd < 0) return -1;
+  int n = ix_read(fd, b, size - 1);
+  ix_close(fd);
+  if (n < 0) return -1;
+  b[n] = 0;
+  return n;
+}
+
+// /sys itself
+static bool cacheinfo_from_sysfs(void) {
+  static const char dir[] = "/sys/devices/system/cpu/cpu0/cache/index";
+  bool found = false;
+  for (int i = 0; i < 16; ++i) {
+    char name[96], b[32];
+    const char *s;
+    int n = 0;
+    while (dir[n]) { name[n] = dir[n]; ++n; }
+    if (i >= 10) name[n++] = '1';           // no division: no __rt_sdiv10 here
+    name[n++] = '0' + (i >= 10 ? i - 10 : i);
+    name[n++] = '/';
+    char *leaf = name + n;
+    #define LEAF(x) { const char *l = x; char *d = leaf; do *d++ = *l; while (*l++); }
+    LEAF("level");
+    if (read_small(name, b, sizeof b) <= 0) continue;
+    s = b;
+    unsigned level = cache_number(&s);
+    LEAF("type");
+    if (read_small(name, b, sizeof b) <= 0) continue;
+    unsigned type = cache_type(b[0]);
+    LEAF("size");
+    if (read_small(name, b, sizeof b) <= 0) continue;
+    s = b;
+    unsigned size = cache_number(&s);
+    LEAF("coherency_line_size");
+    if (read_small(name, b, sizeof b) <= 0) continue;
+    s = b;
+    unsigned line = cache_number(&s);
+    #undef LEAF
+    if (add_cache(level, type, size, line)) found = true;
+  }
+  return found;
+}
+
+static void read_cacheinfo(void) {
+  if (!cacheinfo_from_env()) cacheinfo_from_sysfs();
+  // Unified and split at one level can't be told as both: unified
+  for (int l = 0; l < HAL_CACHE_LEVELS; ++l)
+    if (__HAL_cacheinfo[l * 5] & 4) __HAL_cacheinfo[l * 5] = 4;
+  // Levels go up from 0 without gaps, as from CLIDR: nothing after a gap
+  for (int l = 0; l < HAL_CACHE_LEVELS; ++l)
+    if (!__HAL_cacheinfo[l * 5]) {
+      for (int j = l * 5; j < HAL_CACHE_LEVELS * 5; ++j) __HAL_cacheinfo[j] = 0;
+      break;
+    }
+  if (!__HAL_cacheinfo[0]) {
+    static const unsigned fallback[5] = {3, 64, 32 << 10, 64, 32 << 10};
+    for (int j = 0; j < 5; ++j) __HAL_cacheinfo[j] = fallback[j];
+  }
+}
+
 int main(int argc, char **argv) {
   environ = argv + argc + 1;
 
@@ -787,6 +919,7 @@ int main(int argc, char **argv) {
   }
 
   read_ramsize();
+  read_cacheinfo();
 
   bool highmem = false;
   bool cswi = false;

@@ -6,6 +6,73 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-59 (built 28 Dec 2026)
+
+5.31-58 plus the change below, found trying ADFFS 2.88.
+
+- **OS_PlatformFeatures 33 (read cache information) answers on Linux**
+  (`Kernel/s/Linux` Cache_Examine_Linux, `mixed/Linux/HAL/c/Main`
+  read_cacheinfo). The call goes through the kernel's Cache_Examine
+  ARMop, which Linux's ARM_Analyse never filled: it jumped to address 0,
+  "Internal error: abort on instruction fetch at &00000000" (ADFFS's
+  start-up asks). RISC OS's kernel reads the cache ID registers (CLIDR,
+  CCSIDR), which a Linux program can't, and CTR can't be read in user
+  mode on a 32-bit ARM kernel; the figures come from Linux's
+  `/sys/devices/system/cpu/cpu0/cache/index*` (level, type, size,
+  coherency_line_size) instead. RISC OS runs in its own root without
+  /sys, so riscos-support 1.0.0111-1's init reads them and passes them
+  as `ROL_CACHEINFO` (`1D:32768:64,1I:49152:64,2U:1048576:64`: level,
+  type, size, line length), as it passes `ROL_RAMSIZE_MB`; the HAL takes
+  that, else reads /sys itself (RISC OS started by hand), else gives
+  level 0 as split 32K caches with 64-byte lines (an older init). The
+  ARMop answers as natively: r0 = type (1 instruction, 2 data, 3 split,
+  4 unified), r1/r2 = data line length and size, r3/r4 = instruction
+  line length and size, all 0 past the last level (up to 7 levels: the
+  Pi 5's and Snapdragon's level 3 is there). The kernel's level 1 sizes
+  in zero page (DCache_LineLen, DCache_Size, ICache_LineLen, ICache_Size,
+  DCache_RangeThreshold) are filled from the same.
+- **No ARMop slot is left 0** (`Kernel/s/Linux` ARM_Analyse). Also 0
+  were Cache_CleanInvalidateRange, Cache_CleanRange,
+  Cache_InvalidateRange, ICache_InvalidateAll, ICache_InvalidateRange,
+  DSB_ReadWrite, DSB_Read, DMB_ReadWrite, DMB_Write, DMB_Read and
+  IMB_List. OS_MMUControl (which hands ARMops out natively) is
+  "No such SWI" here, so only the kernel's own calls reach them, but
+  now: barriers are real DSB SY / DMB SY; operations that also do the
+  instruction cache (CleanInvalidate*, Invalidate*All, ICache_*,
+  IMB_List) go to Linux's cacheflush; data-cache-only ones and TLB ones
+  stay no-ops (Linux keeps data caches coherent and does its own page
+  table maintenance); the MMU_* ones stay an undefined instruction, to
+  catch a caller.
+- **The IMB_Range ARMop synchronises the range it's given** (`do_IMB_Range`).
+  It passed start and end to do_IMB one register early (do_IMB's first
+  argument is the SWI's flags), so it synchronised from the end address
+  to whatever was in a3. OS_SynchroniseCodeAreas wasn't affected (it
+  calls do_IMB itself); the kernel's FIQ claim was.
+- **Cache_RangeThreshold returns a threshold** (the level 1 data cache
+  size). It was the no-op, which returned a1 as it came in.
+
+Tested under QEMU (Cortex-A72, 3GB): with riscos-support 1.0.0111-1's
+init, OS_PlatformFeatures 33 gives level 0 split (64-byte lines, 32K
+data, 48K instruction), level 1 unified 1MB, then 0s, when init passes
+those (QEMU's virt machine gives Linux no cache sizes, so this was with
+a test build of init passing the A72's; the released init then logs
+"Linux doesn't give their sizes" and the fallback is given); reasons 0,
+32, 34 and 35 as before, 1 and 36 "Unknown OS_PlatformFeatures reason";
+generated code runs and OS_SynchroniseCodeAreas works; ADFFS 2.88
+loads unchanged, `*ADFMount`, a Filer window of the image, files copied
+in and out; Edit, Paint, Draw, BASIC and UnixLib programs (static and
+dynamic ELF, AIF) as on 5.31-58. `*ADFOpen` (double-clicking an image)
+stops the desktop on the test machine with 5.31-58 too (an endless data
+abort in module code); not looked into further here.
+
+Looked at, not changed: `SYS "OS_EnterOS"` typed at BASIC in a task
+window stops the whole desktop, as it does on RISC OS natively. BASIC
+then runs in SVC mode, where a SWI overwrites R14: its character output
+(`CHOUTS1`: `SWI OS_WriteC` / `MOV PC,R14`) loops on itself for ever,
+and in SVC mode no callbacks are taken, so the task window (which
+pre-empts with callbacks on return to user mode) and the Wimp never run
+again.
+
 ## 5.31-58 (built 27 Dec 2026)
 
 5.31-51 to 5.31-57 were test builds of per-task dynamic area paging
