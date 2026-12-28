@@ -2104,6 +2104,83 @@ set_ram_size (int native)
   say ("RISC OS's memory: %s MB\n", v);
 }
 
+/* The processor's caches, for OS_PlatformFeatures 33 (ROM 5.31-59 on):
+   Linux's /sys/devices/system/cpu/cpu0/cache/index* as ROL_CACHEINFO for
+   the HAL, which can't see /sys itself (RISC OS runs in its own root).
+   One item per cache, comma-separated: <level><D|I|U>:<size>:<line>, the
+   size and line length in bytes, e.g. "1D:32768:64,1I:49152:64,2U:1048576:64".
+   An older ROM ignores it; without it the ROM gives level 1 as 32K split
+   caches with 64-byte lines. */
+static unsigned long
+read_sys_number (const char *dir, const char *leaf)
+{
+  char p[128], b[32];
+  snprintf (p, sizeof p, "%s/%s", dir, leaf);
+  int fd = open (p, O_RDONLY | O_CLOEXEC);
+  ssize_t n = fd >= 0 ? read (fd, b, sizeof b - 1) : -1;
+  if (fd >= 0)
+    close (fd);
+  if (n <= 0)
+    return 0;
+  b[n] = 0;
+  char *e;
+  unsigned long v = strtoul (b, &e, 10);
+  if (*e == 'K')
+    v <<= 10;
+  else if (*e == 'M')
+    v <<= 20;
+  return v;
+}
+
+static void
+set_cache_info (void)
+{
+  char v[256] = "";
+  size_t used = 0;
+  for (int i = 0; i < 16; i++)
+    {
+      char dir[96], t[16] = "";
+      snprintf (dir, sizeof dir, "/sys/devices/system/cpu/cpu0/cache/index%d", i);
+      unsigned long level = read_sys_number (dir, "level");
+      if (level < 1 || level > 7)
+	continue;
+      char p[128];
+      snprintf (p, sizeof p, "%s/type", dir);
+      int fd = open (p, O_RDONLY | O_CLOEXEC);
+      if (fd >= 0)
+	{
+	  if (read (fd, t, sizeof t - 1) < 0)
+	    t[0] = 0;
+	  close (fd);
+	}
+      char c = t[0] == 'D' ? 'D' : t[0] == 'I' ? 'I' : t[0] == 'U' ? 'U' : 0;
+      unsigned long size = read_sys_number (dir, "size");
+      unsigned long line = read_sys_number (dir, "coherency_line_size");
+      if (!c || !size || !line)
+	continue;
+      int n = snprintf (v + used, sizeof v - used, "%s%lu%c:%lu:%lu",
+			used ? "," : "", level, c, size, line);
+      if (n < 0 || (size_t) n >= sizeof v - used)
+	break;
+      used += n;
+    }
+#ifdef ROL_CACHEINFO_TEST
+  /* a test build only: as if Linux had given a Cortex-A72's caches */
+  if (!used)
+    used = snprintf (v, sizeof v, "%s", ROL_CACHEINFO_TEST);
+#endif
+  if (!used)
+    {
+      /* arm64 Linux gives sizes only from the device tree or ACPI's
+	 PPTT, which QEMU's virt machine leaves out: RISC OS then gives
+	 its fallback (32K split level 1 caches, 64-byte lines) */
+      say ("Processor caches: %s\n", "Linux doesn't give their sizes");
+      return;
+    }
+  setenv ("ROL_CACHEINFO", v, 1);
+  say ("Processor caches: %s\n", v);
+}
+
 /* The start-up screen: on the screen's text console (before RISC OS takes
    the screen over), "RISC OS on Linux" and its version, and a list of
    what's happening, each ticked off as it's done: the file system growing
@@ -2394,6 +2471,7 @@ main (void)
       }
   }
   set_ram_size (native);
+  set_cache_info ();
   media_setup ();
   loader_mount ();
   if (protect_on ())

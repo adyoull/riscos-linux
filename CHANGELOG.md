@@ -8,6 +8,20 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The processor's caches passed to RISC OS (28 Dec 2026; riscos-support 1.0.0111-1, for RISC OS 5.31-59)
+
+- **init** (`images/fe/init.c` set_cache_info) reads Linux's
+  `/sys/devices/system/cpu/cpu0/cache/index*` (level, type, size,
+  coherency_line_size) and passes them to RISC OS as `ROL_CACHEINFO`,
+  one item per cache (`1D:32768:64,1I:49152:64,2U:1048576:64`), beside
+  `ROL_RAMSIZE_MB`; the log has a "Processor caches:" line. RISC OS
+  5.31-59 answers OS_PlatformFeatures 33 (cache information) from it;
+  RISC OS runs in its own root without /sys, so it can't read them
+  itself. Before 5.31-59 the call jumped to address 0 (found trying
+  ADFFS); 5.31-59 with an older init gives level 1 as split 32K caches
+  with 64-byte lines. An older ROM ignores the variable. Nothing else in
+  riscos-support changes.
+
 ### The NativeSupport plug-in's icons as the Filer's; the owner's Updates icon (27 Dec 2026; riscos-harddisc 1.0.0091-1)
 
 - **NativeApps 1.02** (owner: "why do icons look weird?"): the pane's
