@@ -3891,20 +3891,26 @@ Code_CallBackHandler ROUT
       ]
 
         MyCLREX r0, r1
-        ADR     r12, CallBackRegs + 12 * 4
-        ADD     r1, r3, #12 * 4         ; r1 -> USR register buffer
+        ; Copy CallBackRegs (r0-r15, and the CPSR on a 32-bit OS) to the
+        ; next handler's buffer at r3, and set the USR r13 and r14 to the
+        ; task's. Words 0-12 hold r0-r12 and words 13-16 r13, r14, pc and
+        ; the CPSR, so both pointers are to word 13 (they were to word 12:
+        ; the 13 words of r0-r12 were stored from word -1, overwriting the
+        ; word before the buffer, and the CPSR wasn't copied).
+        ADRL    r12, CallBackRegs + 13 * 4 ; r12 -> saved r13, r14, pc (, CPSR)
+        MOV     r1, r12                 ; USR r13 and r14 from the saved ones
   [ PVSys > 0
         BL      __PVirt_LoadUsr
   |
         LDMIA   r1, {r13, r14}^
   ]
-        TEQ     PC, PC
-        MOV     r14, r1
-        LDMIA   r12, {r1-r4}
-        STMEQIA r14, {r1-r4}
-        STMNEIA r14, {r1-r3}
-        LDMDB   r12, {r0-r12}
-        STMDB   r14, {r0-r12}
+        TEQ     PC, PC                  ; EQ if 32-bit (CPSR in word 16)
+        ADD     r14, r3, #13 * 4        ; r14 -> word 13 of the next handler's buffer
+        LDMIA   r12, {r1-r4}            ; r13, r14, pc, CPSR
+        STMEQIA r14, {r1-r4}            ; 32-bit: words 13-16
+        STMNEIA r14, {r1-r3}            ; 26-bit: words 13-15 (pc holds the PSR)
+        LDMDB   r12, {r0-r12}           ; r0-r12 from words 0-12
+        STMDB   r14, {r0-r12}           ; to words 0-12
         Pull    "r12, pc"               ; enter callback routine in SVC mode
         ]
 
@@ -3956,6 +3962,12 @@ exit_error
 checkcallback
         Push    "r1-r3,lr"
 
+        ; Clear the flag before installing callbackchecker: a callback that
+        ; is already pending is taken as OS_ChangeEnvironment returns to USR
+        ; mode, and setting the flag after that would lose it.
+        MOV     r14, #0
+        STRB    r14, callbackflag
+
         MOV     r0, #CallBackHandler
         ADR     r1, callbackchecker
         MOV     r2, r12
@@ -3963,9 +3975,6 @@ checkcallback
         SWI     OS_ChangeEnvironment
 
         Push    "r0-r3"
-
-        MOV     r14, #0
-        STRB    r14, callbackflag
 
         SWI     OS_ReadMonotonicTime    ; bound to get a callback if pending!
         Pull    "r0-r3"

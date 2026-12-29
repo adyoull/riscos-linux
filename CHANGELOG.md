@@ -6,6 +6,81 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-60 (built 29 Dec 2026)
+
+5.31-59 plus the change below, from David Sharp's report (GitHub
+adyoull/RISCOSonLinux issue 7: FFmpeg encodes one after another in a
+task window ended, after 5 to 25, with "abort on data transfer" in
+OS_Heap).
+
+- **TaskWindow no longer overwrites the word before a program's
+  callback buffer** (`Desktop/TaskWindow/s/Taskman`, the chaining code
+  before "enter callback routine in SVC mode"). When TaskWindow passes a
+  callback on to the program's own handler it copies its saved
+  registers (`CallBackRegs`: r0-r15, and the CPSR on a 32-bit OS, in
+  words 0-16) to the program's buffer. Both pointers were set to word 12
+  where word 13 was meant, so `LDMDB {r0-r12}` (13 words, ending below
+  word 12) read and wrote words -1 to 11 and `LDMIA {r1-r4}` words 12-15:
+  r0-r15 landed in the right words, but the word before the buffer was
+  overwritten with the word before `CallBackRegs` (a return address
+  TaskWindow keeps there: &20A979E4 in the test build below, &20A97998 in David's
+  log), and the CPSR word wasn't written. UnixLib's pthread buffer is at
+  the start of a module area block, where that word is the block's
+  size, so freeing the block damaged the heap and a later claim
+  aborted. Both pointers are now at word 13 (`ADRL`, as
+  `CallBackRegs + 13 * 4` is out of `ADR`'s range): r13, r14, pc and the
+  CPSR go to words 13-16 (13-15 on a 26-bit OS, where the pc holds the
+  PSR) and r0-r12 to words 0-12.
+- **The USR r13 and r14 at the program's handler are the interrupted
+  program's**, loaded from `CallBackRegs` words 13 and 14. The old code
+  loaded them (`LDMIA r1, {r13, r14}^`, `__PVirt_LoadUsr` on Linux) from
+  the program's buffer before anything had been copied into it, so with
+  the offset alone corrected it would still have read what the buffer
+  held from an earlier callback. The kernel enters a callback handler
+  with the program's own banked r13/r14, and RISC OS Open's TaskWindow
+  0.85 (commit 6ab98bd) stores the current USR registers into the
+  buffer (`STMIA r14, {r0-r14}^`) on the same assumption. Here they
+  have to be set: on this path TaskWindow has itself been in USR mode
+  (`ADR r13, MyVecStack...`, BL), so the banked ones are TaskWindow's.
+  They are now the same values as written to buffer words 13 and 14.
+- **A callback that is pending as TaskWindow checks for one is no
+  longer lost** (`checkcallback`). It installed its own handler
+  (`callbackchecker`, which sets `callbackflag`) with
+  OS_ChangeEnvironment and then cleared the flag. checkcallback runs in
+  USR mode, so a callback already pending is taken as that SWI returns
+  to USR mode, sets the flag, and was then cleared: the program never
+  got its callback. The flag is now cleared before the
+  OS_ChangeEnvironment. This differs from RISC OS Open's TaskWindow,
+  which has the same order as before. It also makes TaskWindow use the
+  chaining code above more often, which is why that code's fault was
+  rare before.
+
+Tested under QEMU (Cortex-A72), with a watcher program in a task window
+(BASIC assembler, CBWatch): its callback buffer sits between two guard
+words; for 15 s a ticker asks for a callback every 2 cs while a loop
+holds known registers, and its escape handler, with the escape condition
+left set, asks for one at each task switch (TaskWindow re-raises the
+escape after each Wimp_Poll, as for a C program's SIGINT handler, so the
+callback is pending at `checkcallback`). The handler checks every word
+delivered (r0-r15, the CPSR) and the USR r13/r14 it's entered with, then
+overwrites the buffer so a word not written next time shows.
+- 5.31-60: 902 callbacks, every one right, CPSR word always written,
+  guard words never changed.
+- A test build with only the flag order changed (the copy as in 5.31-59):
+  902 callbacks, 150 of them through the chaining code, each overwriting
+  the guard before the buffer (with &20A979E4), leaving the CPSR word
+  unwritten and entering the handler with stale USR r13/r14.
+- 5.31-59: 747 callbacks: the 150 or so the escape handler asked for
+  were lost, so the chaining code didn't run and the guard didn't change
+  (as David found, the fault needed a callback in the few instructions
+  after the OS_ChangeEnvironment).
+
+A UnixLib program with four threads (malloc/free and a mutex) run 50
+times one after another in a task window: all 50 completed. BASIC
+programs, Escape in a BASIC loop and in a UnixLib program in a task
+window, `*Help`, Edit's task window, Edit, Paint and Draw as on 5.31-59.
+TaskWindow still reports 0.85.
+
 ## 5.31-59 (built 28 Dec 2026)
 
 5.31-58 plus the change below, found trying ADFFS 2.88.
