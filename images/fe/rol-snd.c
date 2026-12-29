@@ -162,6 +162,7 @@ eld_control (int num)
   return found;
 }
 
+static int card_headphones (int num);
 static int
 card_score (int num, const char *id, const char *name)
 {
@@ -203,7 +204,11 @@ card_score (int num, const char *id, const char *name)
 	}
       return eld_control (num) > 0 ? 300 : 50;
     }
+  /* the headphone socket: a Pi's (bcm2835 "Headphones"), or (1.0.0112-1)
+     a card with a headphone codec (the RockPro64's ES8316, "Analog") */
   if (strstr (id, "Headphones") || strstr (name, "Headphones"))
+    return 200;
+  if (card_headphones (num))
     return 200;
   return 100;
 }
@@ -311,27 +316,92 @@ better_card (void)
 
    Some sound chips start with their outputs switched off or not joined to
    anything, and stay silent until a program sets their controls: Linux
-   distributions restore a saved state for each (alsactl). This sets the
-   few that matter on the chips of the supported machines, each time the
-   card is opened. The values are those of Armbian's saved states
-   (packages/blobs/asound.state: asound.state.pinebook-pro, .pinebook-next),
-   but for the Pinebook Pro's headphone amplifier, which is -12 dB here
-   (Armbian's has it at its lowest, -48 dB; the speakers are fed from it).
-   Each is for the card whose names (id, driver, name) have the first word
-   in them, so a USB sound device's controls of the same name are left be.
-   /riscos/sound/config can add to it or change it:
+   distributions restore a saved state for each (alsactl), or set them by
+   ALSA's UCM files. This sets the few that matter on the chips of the
+   supported machines, the first time each card is opened after rol-snd
+   starts (riscos-support 1.0.0112-1: not each time, so that a setting
+   made since, with alsamixer say, stays). The values are those of
+   Armbian's saved states (packages/blobs/asound.state:
+   asound.state.pinebook-pro, .pinebook-next), but for the ES8316's
+   headphone amplifier, which is -12 dB here (Armbian's has it at its
+   lowest, -48 dB; the Pinebook Pro's speakers are fed from it).
+
+   Each is for a codec (the first word), known by the card's names (id,
+   driver, name, long name, mixer name) having that word in them, by its
+   PCM's name, or (1.0.0112-1) by its own controls: the RockPro64's ES8316
+   is a card called "Analog" (audio-graph-card) whose names don't say what
+   it is. So a USB sound device's controls of the same name are left be.
+   /riscos/sound/config can add to it or change it, each time the card is
+   opened:
      set=Headphone Playback Volume=3
    (a number; on/off; or one of an enumerated control's names). */
 
+/* the codecs: their word, controls only they have (all must be there),
+   a word in their PCM's name, and whether the card is a headphone socket
+   (for the choice of card: after an HDMI screen that plays sound) */
+static const struct codec_kind
+{
+  const char *tag;
+  const char *sig[3];
+  const char *pcm;
+  int headphones;
+} codecs[] = {
+  /* Everest ES8316 (sound/soc/codecs/es8316.c): the Pinebook Pro, the
+     RockPro64's headphone socket */
+  { "es8316", { "Left Headphone Mixer Left DAC Switch", "Headphone Mixer Volume", "ALC Capture Noise Gate Type" },
+    "ES8316", 1 },
+  /* Allwinner A64's codec (the Pinebook) */
+  { "sun50i", { "AIF1 Slot 0 Digital DAC Playback Switch", "Line Out Playback Switch", NULL }, NULL, 0 },
+  /* Intel HDA: by the card's names only (driver HDA-Intel) */
+  { "hda", { NULL, NULL, NULL }, NULL, 0 },
+};
+#define NCODECS (int) (sizeof codecs / sizeof codecs[0])
+
+/* which codec a card has: from its names (NAMES: id, driver, name...),
+   its PCMs' names (PCMS) and its controls (CTLS, N of them); -1 if none
+   of the table's */
+static int
+codec_of (const char *names, const char *pcms, const char *const *ctls, unsigned n)
+{
+  for (int c = 0; c < NCODECS; c++)
+    {
+      if (names && strcasestr (names, codecs[c].tag))
+	return c;
+      if (pcms && codecs[c].pcm && strcasestr (pcms, codecs[c].pcm))
+	return c;
+      int have = 0, need = 0;
+      for (int k = 0; k < 3 && codecs[c].sig[k]; k++)
+	{
+	  need++;
+	  for (unsigned i = 0; i < n; i++)
+	    if (!strcmp (ctls[i], codecs[c].sig[k]))
+	      {
+		have++;
+		break;
+	      }
+	}
+      if (need && have == need)
+	return c;
+    }
+  return -1;
+}
+
 static const struct { const char *card, *name, *value; } mixer_defaults[] = {
-  /* Pinebook Pro (Everest ES8316; the speaker amplifier is fed from the
-     headphone output) */
+  /* Everest ES8316 (the Pinebook Pro: its speaker amplifier is fed from
+     the headphone output; the RockPro64's headphone socket). Playback goes
+     I2S -> DAC Source Mux -> DACs -> the Headphone Mixers' DAC switches
+     (off at reset) -> the headphone drivers; the Headphone Muxes choose
+     only the analogue input, so they're left be. 0 dB in the DAC and the
+     mixer, -12 dB from the headphone amplifier (0 to 3: -48, -24, -12,
+     0 dB). The same controls alsa-ucm-conf's es8316 files set. */
   { "es8316", "Left Headphone Mixer Left DAC Switch", "on" },
   { "es8316", "Right Headphone Mixer Right DAC Switch", "on" },
   { "es8316", "Speaker Switch", "on" },
   { "es8316", "DAC Playback Volume", "192" },
   { "es8316", "Headphone Mixer Volume", "11" },
   { "es8316", "Headphone Playback Volume", "2" },
+  { "es8316", "DAC Source Mux", "LDATA TO LDAC, RDATA TO RDAC" },
+  { "es8316", "Playback Polarity", "Normal" },
   /* Pinebook (Allwinner A64's codec: the speakers are on Line Out) */
   { "sun50i", "AIF1 Slot 0 Digital DAC Playback Switch", "on" },
   { "sun50i", "DAC Playback Switch", "on" },
@@ -408,6 +478,96 @@ mixer_set (int fd, const struct snd_ctl_elem_id *id, const char *value)
   return ioctl (fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v) < 0 ? -1 : 0;
 }
 
+/* a card's names (id, driver, name, long name, mixer name), its PCMs'
+   names (from /proc/asound/pcm) and its controls (into IDS, SPACE of
+   them; the number in *N), from its control device FD */
+static void
+card_ident (int fd, int num, char *names, size_t namesn, char *pcms, size_t pcmsn,
+	    struct snd_ctl_elem_id *ids, unsigned space, unsigned *n)
+{
+  struct snd_ctl_card_info ci;
+  struct snd_ctl_elem_list list;
+  char buf[8192], key[16];
+  names[0] = pcms[0] = 0;
+  *n = 0;
+  memset (&ci, 0, sizeof ci);
+  if (ioctl (fd, SNDRV_CTL_IOCTL_CARD_INFO, &ci) == 0)
+    snprintf (names, namesn, "%.16s %.16s %.32s %.80s %.80s", (char *) ci.id, (char *) ci.driver,
+	      (char *) ci.name, (char *) ci.longname, (char *) ci.mixername);
+  /* lines: "00-00: ff890000.i2s-ES8316 HiFi ES8316 HiFi-0 : ... : playback 1" */
+  snprintf (key, sizeof key, "%02d-", num);
+  if (read_file ("/proc/asound/pcm", buf, sizeof buf) > 0)
+    {
+      size_t used = 0;
+      for (char *save, *l = strtok_r (buf, "\n", &save); l; l = strtok_r (NULL, "\n", &save))
+	if (!strncmp (l, key, strlen (key)) && used < pcmsn)
+	  used += snprintf (pcms + used, pcmsn - used, "%s\n", l);
+    }
+  memset (&list, 0, sizeof list);
+  list.space = space;
+  list.pids = ids;
+  if (ioctl (fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) == 0)
+    *n = list.used < space ? list.used : space;
+}
+
+/* the codec of card NUM (codecs[]): -1 if none of the table's */
+static int
+card_codec (int num)
+{
+  char p[64], names[256], pcms[1024];
+  static struct snd_ctl_elem_id ids[512];
+  static const char *ctls[512];
+  unsigned n;
+  snprintf (p, sizeof p, "/dev/snd/controlC%d", num);
+  int fd = open (p, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0)
+    return -1;
+  card_ident (fd, num, names, sizeof names, pcms, sizeof pcms, ids, 512, &n);
+  close (fd);
+  for (unsigned i = 0; i < n; i++)
+    ctls[i] = (const char *) ids[i].name;
+  return codec_of (names, pcms, ctls, n);
+}
+
+/* whether card NUM's codec is a headphone socket's */
+static int
+card_headphones (int num)
+{
+  int c = card_codec (num);
+  return c >= 0 && codecs[c].headphones;
+}
+
+/* the default for control NAME on a card with codec CODEC (-1: none
+   known) and names NAMES; NULL if none */
+static const char *
+mixer_default (int codec, const char *names, const char *name)
+{
+  const char *value = NULL;
+  for (size_t k = 0; k < sizeof mixer_defaults / sizeof mixer_defaults[0]; k++)
+    if (!strcmp (name, mixer_defaults[k].name)
+	&& ((codec >= 0 && !strcmp (mixer_defaults[k].card, codecs[codec].tag))
+	    || strcasestr (names, mixer_defaults[k].card)))
+      value = mixer_defaults[k].value;
+  return value;
+}
+
+/* the cards whose defaults have been set since rol-snd started: by their
+   names, so a card unplugged and plugged in again isn't set again */
+#define MAX_DONE 16
+static char mixer_done[MAX_DONE][256];
+static int nmixer_done;
+
+static int
+mixer_first_time (const char *names)
+{
+  for (int i = 0; i < nmixer_done; i++)
+    if (!strcmp (mixer_done[i], names))
+      return 0;
+  if (nmixer_done < MAX_DONE)
+    snprintf (mixer_done[nmixer_done++], sizeof mixer_done[0], "%s", names);
+  return 1;
+}
+
 static void
 mixer_setup (int card)
 {
@@ -417,32 +577,32 @@ mixer_setup (int card)
   if (fd < 0)
     return;
   static struct snd_ctl_elem_id ids[512];
-  struct snd_ctl_elem_list list;
-  memset (&list, 0, sizeof list);
-  list.space = 512;
-  list.pids = ids;
-  struct snd_ctl_card_info ci;
-  char names[256] = "";
-  memset (&ci, 0, sizeof ci);
-  if (ioctl (fd, SNDRV_CTL_IOCTL_CARD_INFO, &ci) == 0)
-    snprintf (names, sizeof names, "%.16s %.16s %.32s %.80s %.80s", (char *) ci.id, (char *) ci.driver,
-	      (char *) ci.name, (char *) ci.longname, (char *) ci.mixername);
-  if (ioctl (fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list) == 0)
+  static const char *ctls[512];
+  char names[256], pcms[1024];
+  unsigned used;
+  card_ident (fd, card, names, sizeof names, pcms, sizeof pcms, ids, 512, &used);
+  for (unsigned i = 0; i < used; i++)
+    ctls[i] = (const char *) ids[i].name;
+  int codec = codec_of (names, pcms, ctls, used);
+  int first = mixer_first_time (names);
+  if (first)
+    logmsg ("mixer: card %d (%s): %s%s", card, names, codec >= 0 ? "codec " : "no codec of the table",
+	    codec >= 0 ? codecs[codec].tag : "");
+  if (used)
     {
       int done = 0;
-      for (unsigned i = 0; i < list.used; i++)
+      for (unsigned i = 0; i < used; i++)
 	{
 	  const char *name = (const char *) ids[i].name, *value = NULL;
-	  for (size_t k = 0; k < sizeof mixer_defaults / sizeof mixer_defaults[0]; k++)
-	    if (!strcmp (name, mixer_defaults[k].name) && strcasestr (names, mixer_defaults[k].card))
-	      value = mixer_defaults[k].value;
+	  if (first)
+	    value = mixer_default (codec, names, name);
 	  for (int k = 0; k < nsets; k++)
 	    if (!strcmp (name, sets[k].name))
 	      value = sets[k].value;
 	  if (!value)
 	    continue;
 	  int r = mixer_set (fd, &ids[i], value);
-	  if (verbose || r)
+	  if (first || verbose || r)
 	    logmsg ("mixer: %s = %s%s", name, value, r ? ": not set" : "");
 	  done += r == 0;
 	}
@@ -451,8 +611,9 @@ mixer_setup (int card)
       /* the card's playback volumes and switches as they are now, in the
 	 log (riscos-support 1.0.0083-1: George's Pi 4 played to the
 	 headphone socket and nothing was heard) */
-      int shown = 0;
-      for (unsigned i = 0; i < list.used && shown < 16; i++)
+      /* (1.0.0112-1) when anything was set, or the first time */
+      int shown = first || done || verbose ? 0 : 16;
+      for (unsigned i = 0; i < used && shown < 16; i++)
 	{
 	  const char *name = (const char *) ids[i].name;
 	  if (!strstr (name, "Playback") && !strstr (name, "Speaker") && !strstr (name, "Headphone")

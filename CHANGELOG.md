@@ -8,6 +8,63 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Sound on the RockPro64 (29 Dec 2026; riscos-support 1.0.0112-1, riscos-kernel-generic 7.2.0-12)
+
+Norman Lawrence (ROOL forum): the RockPro64 image boots from SD, eMMC and
+NVMe and his programs work, but there's no sound. The owner approved
+both fixes.
+
+- **The device tree in use** is U-Boot's: the image's FAT partition has
+  no RockPro64 .dtb (riscos-kernel-generic carries only the Pinebooks'),
+  so U-Boot passes its own. Decompiled from the 1.0.0098 RockPro64 image
+  (Debian's U-Boot 2025.01, model "Pine64 RockPro64 v2.1", the upstream
+  device tree): `hdmi-sound` (simple-audio-card, I2S2 and dw-hdmi) okay,
+  hdmi, i2s1 and i2s2 okay, the ES8316 (codec@11) on I2S1 as the
+  audio-graph-card "Analog"; spdif@ff870000 disabled. The kernel's own
+  rk3399-rockpro64 device tree is the same.
+- **Kernel** (`kernel/generic-7.2/config`): DRM_DW_HDMI_I2S_AUDIO, so
+  dw-hdmi offers the hdmi-codec DAI and the hdmi-sound card appears (it
+  waited for it for ever before); SND_SOC_ROCKCHIP_SPDIF too, though the
+  RockPro64's S/PDIF header needs a device tree with spdif enabled.
+  LOCALVERSION -rol12; nothing else changes. Built in, as the rest of the
+  sound drivers are; `images/kernel-7.2-generic.config` is an older copy
+  (-rol7) that the build doesn't use.
+- **rol-snd** (riscos-support): the ES8316 starts with the Headphone
+  Mixers' DAC switches off. rol-snd had a table for it (the Pinebook Pro)
+  but chose it by "es8316" in the card's names, and the RockPro64's card
+  is "Analog" (audio-graph-card). Codecs are now a table (`codecs[]`):
+  known by their word in the card's names, a word in their PCM's name
+  ("ES8316 HiFi") or controls only they have (for the ES8316: "Left
+  Headphone Mixer Left DAC Switch", "Headphone Mixer Volume", "ALC Capture
+  Noise Gate Type"). Its defaults: both DAC switches on, DAC Playback
+  Volume 192 (0 dB), Headphone Mixer Volume 11 (0 dB), Headphone Playback
+  Volume 2 (-12 dB), DAC Source Mux straight, Playback Polarity Normal. Its
+  Headphone Muxes choose only the analogue input, so they're left be.
+  The defaults are set the first time each card is opened after rol-snd
+  starts, not at every open, so later alsamixer settings stay; `set=`
+  lines still apply at every open. The log says which codec was found and
+  each control set. Choosing the card: a card with a headphone codec
+  counts as the headphone socket (200), so it's USB (400), then an HDMI
+  port whose screen plays sound (300, from hdmi-codec's ELD control),
+  then the ES8316, then anything else (100), then HDMI with no such
+  screen (50).
+- **Tests:** `tools/sndmixtest.c` includes rol-snd.c and fakes
+  /proc/asound, /dev/snd and the control ioctls with the RockPro64's
+  cards (the ES8316's controls from es8316.c, hdmi-codec's ELD) and a USB
+  card. It checks the codec is found by controls, by PCM name and by the
+  Pinebook Pro's card name, and the choice with and without a screen
+  that plays sound and with a USB card. It also checks the settings on
+  the first open, that a second open leaves the user's settings, that
+  set= lines apply, and that the USB and HDMI cards aren't touched: 22
+  passed, on the host and as an aarch64 build under qemu-aarch64. The
+  kernel boots the generic image under QEMU (virt, AAVMF UEFI) to the
+  desktop. Its configuration (/proc/config.gz's) has both options, and
+  dw-hdmi-i2s-audio is in modules.builtin. The kernel's
+  rk3399-rockpro64.dtb has the sound nodes. apt simulation from the live
+  state: riscos-rom 5.31-60, riscos-support 1.0.0112-1,
+  riscos-kernel-generic 7.2.0-12. **QEMU has no RK3399: not yet tried on
+  a RockPro64.**
+
 ### Test bed: the lite ARMEABISupport 1.91 tells programs apart with any UnixLib (29 Dec 2026; GitHub issue 7)
 
 - **`system` hung** (reported by radrestoration) when the test programs
