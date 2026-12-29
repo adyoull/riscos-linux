@@ -287,7 +287,8 @@ example.
   - mmap, mremap (moving, and the zeros a grown block must read as),
     munmap of a tail and a hole, a file mapping, a 64 MB malloc
   - `system()` running a nested program, with the parent's maps and stack
-    checked afterwards
+    checked afterwards, linked with the patched UnixLib and with the
+    toolchain's (whose start-up allocates other stack sizes)
   - files and directories through IXFS
   - threads: create, yield and join; four threads with their own VFP
     state and rounding modes; and a fault reported as "Fatal signal"

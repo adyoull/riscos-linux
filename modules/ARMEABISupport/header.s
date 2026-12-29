@@ -23,7 +23,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"ARMEABISupport"
-help:	.asciz	"ARMEABISupport\t1.90 (15 Oct 2026) lite, RISC OS for Linux test bed"
+help:	.asciz	"ARMEABISupport\t1.91 (29 Dec 2026) lite, RISC OS for Linux test bed"
 swi_names:
 	.ascii	"ARMEABISupport\0MemoryOp\0AbortOp\0StackOp\0Cleanup\0"
 	.asciz	"MMapOp\0ShmOp\0"

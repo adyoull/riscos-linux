@@ -255,6 +255,8 @@ check memory-access 0 '^PASS$' 60 '' -- "$T/t_access"
 check psr-keep 0 '^PASS$' 90 '' -- "$T/t_psrkeep" 15
 check iconv 0 '^PASS$' 60 '' -- "$T/t_iconv"
 check system 0 '^PASS$' 60 '' -- "$T/t_system"
+# The same with the toolchain's UnixLib (other start-up stack sizes)
+check system-tclib 0 '^PASS$' 60 '' -- "$T/t_system_tclib"
 check files 0 '^PASS$' 60 '' -- "$T/t_files"
 
 # --- the desktop (HardDisc4's !Boot), when out/harddisc is there ---------------
@@ -303,6 +305,8 @@ desk desktop-pollidle 7 screen.png "" -- -w 15 "$T/t_pollidle"
 # Wimp_Poll (the Wimp switches their contexts through VFPSupport); task A's
 # window shows both results (white work area at 220,300).
 desk desktop-vfp-two-tasks 0 screen-1.png "220 300 ffffff" -- -w 30 "$T/t_wimp_vfp"
+# The same with the toolchain's UnixLib (other start-up stack sizes)
+desk desktop-vfp-two-tasks-tclib 0 screen-1.png "220 300 ffffff" -- -w 30 "$T/t_wimp_vfp_tclib"
 # HardDisc4's own SharedCLibrary (6.22, which !System loads) and a program
 # using it (BootVars), unchanged: it enters USR mode with MSR.
 desk desktop-clib 0 screen.png "220 300 666666" -- "$T/t_clib"

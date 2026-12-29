@@ -20,9 +20,15 @@
      ReadError returns 0.
    - ShmOp: not supported (an error).
 
-   Which program owns an allocation: a program starts when it allocates its
-   one-page signal-handler stack (StackOp Alloc with 1 page and no guard,
-   as UnixLib's start-up does), and ends at Cleanup. A call made while the
+   Which program owns an allocation: a program starts with the first
+   StackOp Alloc made while the caller's stack pointer is outside our
+   stacks (UnixLib's start-up allocates its signal-handler stack, then its
+   main stack, both from the stack the program was started with: 1 page
+   and no guard, then 256 pages and 1 guard in older UnixLibs; 16 pages
+   and 1 guard, then 256 and 1, in newer ones); the next such Alloc is that
+   program's main stack. It ends at Cleanup, or when it frees its main
+   stack while running on it. Blocks of no known program (owner 0) are
+   never freed for a program's end. A call made while the
    caller's stack pointer (USR r13, read through the port's PSR HAL device)
    is in one of our stacks belongs to that stack's program: this tells
    apart desktop programs that start, switch and end in any order. Other
@@ -85,6 +91,9 @@ static struct
   unsigned nest[MAX_NEST];
   int depth;
   unsigned overflow;		/* programs started past MAX_NEST */
+  int pending;			/* the program started last has no main
+				   stack yet: 1, or 2 if it started past
+				   MAX_NEST; 0 = none */
 } g;
 
 static const char da_name[] = "ARMEABISupport (lite)";
@@ -360,15 +369,23 @@ program_start (void)
     {
       g.nest[g.depth++] = g.current;
       g.current = ++g.next_id;
+      g.pending = 1;
     }
   else
-    g.overflow++;
+    {
+      g.overflow++;
+      g.pending = 2;
+    }
 }
 
 /* Program ID has ended: free what it allocated and forget it. */
 static void
 program_end (unsigned id)
 {
+  /* No known program: its blocks may be anyone's (a program whose start
+     wasn't seen). Freeing them would free stacks still in use. */
+  if (id == 0)
+    return;
   block *b = g.blocks;
   while (b)
     {
@@ -380,7 +397,10 @@ program_end (unsigned id)
   /* Forget it: usually the last one started, but desktop programs can end
      in any order. */
   if (id == g.current)
-    g.current = g.depth > 0 ? g.nest[--g.depth] : 0;
+    {
+      g.current = g.depth > 0 ? g.nest[--g.depth] : 0;
+      g.pending = 0;
+    }
   else
     for (int i = 0; i < g.depth; i++)
       if (g.nest[i] == id)
@@ -390,6 +410,21 @@ program_end (unsigned id)
 	  g.depth--;
 	  break;
 	}
+}
+
+/* The program started last couldn't get its main stack, and exits
+   without a Cleanup call. */
+static void
+program_abandon (void)
+{
+  if (g.pending == 2)
+    {
+      if (g.overflow)
+	g.overflow--;
+    }
+  else if (g.pending == 1)
+    program_end (g.current);
+  g.pending = 0;
 }
 
 static oserror *
@@ -420,33 +455,42 @@ stack_op (regs *r)
 	const char *name = (const char *) r->r[3];
 	if (pages == 0)
 	  return ERR (err_bad_param);
-	if ((e = pages_alloc (pages + guard, &first)) != NULL)
+	/* Made from outside our stacks: a program's start-up, still on the
+	   stack it was started with (thread stacks are allocated from the
+	   main stack or another thread's). Without the caller's stack
+	   pointer, go by the sizes UnixLib's start-up asks for. */
+	unsigned sp = caller_sp ();
+	int outside = sp ? !block_at ((const void *) (sp - 4), KIND_STACK)
+	  : g.pending || (pages == 1 && guard == 0) || (pages == 16 && guard == 1);
+	int is_main = outside && g.pending;
+	if ((e = pages_alloc (pages + guard, &first)) == NULL
+	    && !(b = block_new (KIND_STACK, first, pages + guard)))
 	  {
+	    pages_free (first, pages + guard);
+	    e = ERR (err_no_memory);
+	  }
+	if (e)
+	  {
+	    /* A program without its main stack exits (with no Cleanup). */
+	    if (is_main)
+	      program_abandon ();
 	    r->r[1] = r->r[2] = 0;
 	    return e;
 	  }
-	if (!(b = block_new (KIND_STACK, first, pages + guard)))
-	  {
-	    pages_free (first, pages + guard);
-	    r->r[1] = r->r[2] = 0;
-	    return ERR (err_no_memory);
-	  }
-	/* UnixLib's start-up allocates its signal-handler stack (one page,
-	   no guard) first: a new program, which owns this stack. Only once
-	   it's allocated, so a failure leaves the running program as it was
-	   (UnixLib makes no Cleanup call then). */
-	if (pages == 1 && guard == 0)
+	/* The first: a new program (its signal-handler stack), which owns
+	   this stack. Only once it's allocated, so a failure leaves the
+	   running program as it was (UnixLib makes no Cleanup call then).
+	   The second: that program's main stack. */
+	if (outside && !is_main)
 	  {
 	    program_start ();
 	    b->owner = g.current;
 	  }
-	/* A program's main stack: allocated while the caller still runs on
-	   the stack it started with, not on one of ours (thread stacks are
-	   allocated from the main stack or another thread's). */
-	else
+	else if (is_main)
 	  {
-	    unsigned sp = caller_sp ();
-	    b->is_main = sp && !block_at ((const void *) (sp - 4), KIND_STACK);
+	    b->is_main = 1;
+	    b->owner = g.current;
+	    g.pending = 0;
 	  }
 	b->guard = guard;
 	if (!name)

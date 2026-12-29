@@ -8,6 +8,33 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### Test bed: the lite ARMEABISupport 1.91 tells programs apart with any UnixLib (29 Dec 2026; GitHub issue 7)
+
+- **`system` hung** (reported by radrestoration) when the test programs
+  were linked with riscos-crossdev's own UnixLib rather than the test
+  bed's patched one (`make unixlib`). The newer UnixLib's start-up asks
+  for a 16-page signal-handler stack with a guard page; the lite module
+  only took a 1-page stack with no guard as a program starting, so no
+  program was ever counted and every block belonged to "no program"
+  (id 0). When the child started by `system()` freed its own main stack
+  as it ended, the module ended program 0, which freed every block: the
+  parent's stacks and maps too. The parent then ran on unmapped stack
+  pages, its abort handling faulted on its freed signal-handler stack,
+  and the aborts nested until the abort stack (&FA300000-&FA302000) ran
+  out: the endless SIGSEGV at &FA2FFFD0. Not a RISC OS (kernel) fault:
+  shrinking the dynamic area did exactly what it was asked. The same
+  freeing hung `desktop-vfp-two-tasks` when its task B ended.
+- **ARMEABISupport (lite) 1.91**: a program starts with the first StackOp
+  Alloc made while the caller's USR stack pointer (the port's PSR HAL
+  device) is outside the module's stacks, whatever its size; the next
+  such Alloc is that program's main stack (if it fails, the program is
+  forgotten: UnixLib exits without Cleanup). Without the caller's stack
+  pointer, the sizes both UnixLibs ask for. A program's end never frees
+  the blocks of no known program (id 0).
+- **Tests**: `system-tclib` and `desktop-vfp-two-tasks-tclib` run
+  `t_system` and `t_wimp_vfp` linked with the toolchain's UnixLib
+  (`tests/programs` builds `*_tclib`); both timed out before this change.
+
 ### The processor's caches passed to RISC OS (28 Dec 2026; riscos-support 1.0.0111-1, for RISC OS 5.31-59)
 
 - **init** (`images/fe/init.c` set_cache_info) reads Linux's
