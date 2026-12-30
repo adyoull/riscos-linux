@@ -101,6 +101,7 @@ typedef unsigned char uint8_t;
 #define SYSHEAP_BASE		0x20C00000u
 
 /* struct vcpu (the port's HAL h/header): its address is the TLS value */
+#define VCPU_IRQ_PENDING	12	/* byte: an interrupt waiting (I was set) */
 #define VCPU_CPSR		13	/* byte: mode, I, F */
 #define VCPU_DFAR		88
 

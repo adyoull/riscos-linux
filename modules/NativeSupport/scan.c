@@ -393,134 +393,108 @@ mrs_stub (unsigned *p)
   return 1;
 }
 
-/* (0.53) MSR CPSR without a signal: a branch (same condition) to a stub
-   that does what the emulation does (psr.c emulate_psr), through the
-   port's own routine, as the port's PVOps code calls it:
-     push  {r0-r3, ip, lr}		@ the frame SetCPSR_*_unstack takes
-     and   r1, Rm, #&DF		@ MSR CPSR_c, Rm: the control byte, not T
-     mov   r0, r0
-   or, for MSR CPSR_c, #imm (unrotated):
-     mov   r1, #imm
-     bic   r1, r1, #&20
-   or, for MSR CPSR_fsxc, Rm (as psr.c: all but x, and not T):
-     bic   r1, Rm, #&FF00
-     bic   r1, r1, #&20
-   then
-     add   lr, pc, #0		@ the routine returns to lr + 4: the b
+/* (0.53) MSR CPSR_fsxc, Rm without a signal: a branch (same condition) to
+   a stub that goes through the port's own routine, as the port's PVOps
+   code does:
+     tst   sp, #&05800000		@ sp on one of RISC OS's own stacks,
+     cmpeq sp, #&FA000000		@ in &FA000000-&FA7FFFFF?
+     blo   1f				@ no: trap
+     push  {r0-r3, ip, lr}		@ the frame SetCPSR_fs_unstack takes
+     bic   r1, Rm, #&FF00		@ as psr.c: all but x,
+     bic   r1, r1, #&20			@ and not T
+     add   lr, pc, #0			@ the routine returns to lr + 4: the b
      ldr   pc, [pc, #-4]
-     DCD   SetCPSR_c_unstack	@ (_fs_unstack for fsxc)
+     DCD   SetCPSR_fs_unstack
+     b     <the instruction after>
+   1:UDF   #n				@ the MSR, as a site: psr.c does it
      b     <the instruction after>
    The routine takes the frame off the stack it's on, switches the banked
    sp and lr when the mode changes, keeps user mode's mode byte (a program
    can't leave user mode this way, as on a real processor), delivers an
-   interrupt that clearing I lets in, and puts back r0-r3, ip and lr (the
-   C entry keeps the flags: nothing here sets them). The frame goes where
-   the emulation's does, 24 bytes below sp. Seven words, as an MRS stub,
-   in the same area (sync.c finds both by their 28-byte places), so only
-   for code within reach of the RMA: the ROM's emulated modules (sound,
-   MbufManager) are beyond it and still trap. Other forms (fields other
-   than c and fsxc, MSR SPSR) trap as before. Off with NativeSupport$NoStubs
-   or NativeSupport$NoMSRStubs. Asked for by RoWin: ARMEABISupport's
-   MSR CPSR_fsxc, r8 (+&2B8) was 1.23 million signals while a Quake 3 level
-   loaded, about 8% of the time. */
+   interrupt that clearing I lets in, and puts back r0-r3, ip and lr.
+   The frame needs a stack, and sp isn't always one: in SYS and user mode it
+   is the program's own, and what is below it is the program's data. So sp
+   is looked at first: the port has the IRQ, SVC, ABT and UND stacks at
+   &FA100000, &FA200000, &FA300000 and &FA400000, and nothing else near.
+   Any other sp takes the trap, where psr.c writes nothing below it. An
+   interrupt may come between any two of these: it leaves sp and the flags
+   as they were, and what is below sp on those stacks is free, as RISC OS's
+   interrupt code uses it too.
+   Only this form: the flags are free for the test, as the MSR sets them
+   all. MSR CPSR_c keeps them, and there is no register to save them in, nor
+   memory an interrupt's own MSR couldn't overwrite; so it
+   traps again, like the other forms. The busy one is ARMEABISupport's MSR
+   CPSR_fsxc, r8, in its SWIs: 1.23 million signals while a Quake 3 level
+   loaded, about 8% of the time (asked for by RoWin).
+   Two of an MRS stub's seven-word places, in the same area (sync.c finds
+   both by them), so only for code within reach of the RMA: the ROM's
+   emulated modules (sound, MbufManager) are beyond it and still trap. Off
+   with NativeSupport$NoStubs or NativeSupport$NoMSRStubs. */
 static int nomsrstubs;
-#define STUB_PUSH	0xe92d500fu	/* push {r0-r3, ip, lr} */
-#define STUB_ADDLR	0xe28fe000u	/* add lr, pc, #0 */
-#define STUB_LDRPC	0xe51ff004u	/* ldr pc, [pc, #-4] */
-
-static int
-msr_stub_words (unsigned w, unsigned *s1, unsigned *s2, unsigned *entry)
-{
-  unsigned fields = (w >> 16) & 15;
-  if ((w & 0x0ff0fff0u) == 0x0120f000u)			/* MSR CPSR_.., Rm */
-    {
-      unsigned rm = w & 15;
-      if (rm == 13 || rm == 15)
-	return 0;
-      if (fields == 1)
-	{
-	  *s1 = 0xe20010dfu | rm << 16;		/* and r1, Rm, #&DF */
-	  *s2 = 0xe1a00000u;			/* mov r0, r0 */
-	  *entry = SETCPSR_C_UNSTACK;
-	  return 1;
-	}
-      if (fields == 15)
-	{
-	  *s1 = 0xe3c01cffu | rm << 16;		/* bic r1, Rm, #&FF00 */
-	  *s2 = 0xe3c11020u;			/* bic r1, r1, #&20 */
-	  *entry = SETCPSR_FS_UNSTACK;
-	  return 1;
-	}
-      return 0;
-    }
-  if ((w & 0x0ff0f000u) == 0x0320f000u && fields == 1 && !(w & 0xf00))
-    {
-      *s1 = 0xe3a01000u | (w & 0xff);		/* mov r1, #imm */
-      *s2 = 0xe3c11020u;			/* bic r1, r1, #&20 */
-      *entry = SETCPSR_C_UNSTACK;
-      return 1;
-    }
-  return 0;
-}
+#define MSR_STUB_WORDS	14
+#define MSR_STUB_BACK	9		/* its b to the instruction after */
+#define MSR_STUB_UDF	10
+#define STUB_TST	0xe31d0658u	/* tst sp, #&05800000 */
 
 /* the MSR a stub stands for (sync.c, putting back copies): cond is the
    branch's */
 static int
 msr_stub_orig (const unsigned *st, unsigned cond, unsigned *orig)
 {
-  unsigned s1 = st[1];
-  if (st[0] != STUB_PUSH || st[3] != STUB_ADDLR || st[4] != STUB_LDRPC)
+  if (st[0] != STUB_TST)
     return 0;
-  if ((s1 & 0xfff0ffffu) == 0xe20010dfu)
-    *orig = cond | 0x0121f000u | ((s1 >> 16) & 15);
-  else if ((s1 & 0xfff0ffffu) == 0xe3c01cffu)
-    *orig = cond | 0x012ff000u | ((s1 >> 16) & 15);
-  else if ((s1 & 0xffffff00u) == 0xe3a01000u)
-    *orig = cond | 0x0321f000u | (s1 & 0xff);
-  else
-    return 0;
+  *orig = cond | 0x012ff000u | ((st[4] >> 16) & 15);
   return 1;
 }
 
 static int
 msr_stub (unsigned *p)
 {
-  unsigned w = *p, cond = w >> 28, s1, s2, entry;
+  unsigned w = *p, cond = w >> 28, rm = w & 15;
   if (nostubs || nomsrstubs || !ns.psr_ok || !stubs
-      || !msr_stub_words (w, &s1, &s2, &entry))
+      || (w & 0x0ffffff0u) != 0x012ff000u || rm == 13 || rm == 15)
     return 0;
   unsigned *base = stubs, *n = &nstub, max = STUBS_SIZE / 4;
   if (!branch_to ((unsigned) p, (unsigned) base, 14)
       || !branch_to ((unsigned) p, (unsigned) base + STUBS_SIZE, 14))
     return 0;
-  for (unsigned i = 0; i + 7 <= *n; i += 7)
-    if (base[i] == STUB_PUSH && base[i + 1] == s1 && base[i + 2] == s2
-	&& base[i + 5] == entry
-	&& base[i + 6] == branch_to ((unsigned) (base + i + 6), (unsigned) (p + 1), 14))
+  unsigned s1 = 0xe3c01cffu | rm << 16;		/* bic r1, Rm, #&FF00 */
+  for (unsigned i = 0; i + MSR_STUB_WORDS <= *n; i += 7)
+    if (base[i] == STUB_TST && base[i + 4] == s1
+	&& base[i + MSR_STUB_BACK]
+	   == branch_to ((unsigned) (base + i + MSR_STUB_BACK), (unsigned) (p + 1), 14))
       {
 	*p = branch_to ((unsigned) p, (unsigned) (base + i), cond);
 	ns.msr_stubbed++;
 	return 1;
       }
-  if (*n + 7 > max)
+  if (*n + MSR_STUB_WORDS > max)
     {
       ns.full++;
       return 0;
     }
   unsigned *s = base + *n;
   unsigned br = branch_to ((unsigned) p, (unsigned) s, cond);
-  unsigned back = branch_to ((unsigned) (s + 6), (unsigned) (p + 1), 14);
+  unsigned back = branch_to ((unsigned) (s + MSR_STUB_BACK), (unsigned) (p + 1), 14);
   if (!br || !back)
     return 0;
-  s[0] = STUB_PUSH;
-  s[1] = s1;
-  s[2] = s2;
-  s[3] = STUB_ADDLR;
-  s[4] = STUB_LDRPC;
-  s[5] = entry;
-  s[6] = back;
-  *n += 7;
-  lsys3 (0xf0002, (unsigned) s, (unsigned) (s + 7), 0);	/* cacheflush */
+  s[MSR_STUB_UDF] = (w & 0x0fffffffu) | 0xe0000000u;	/* (the branch has the condition) */
+  if (!site_add (s + MSR_STUB_UDF, KIND_PSR))
+    return 0;
+  s[0] = STUB_TST;
+  s[1] = 0x035d04fau;			/* cmpeq sp, #&FA000000 */
+  s[2] = 0x3a000006u;			/* blo s + 10 */
+  s[3] = 0xe92d500fu;			/* push {r0-r3, ip, lr} */
+  s[4] = s1;
+  s[5] = 0xe3c11020u;			/* bic r1, r1, #&20 */
+  s[6] = 0xe28fe000u;			/* add lr, pc, #0 */
+  s[7] = 0xe51ff004u;			/* ldr pc, [pc, #-4] */
+  s[8] = SETCPSR_FS_UNSTACK;
+  s[MSR_STUB_BACK] = back;
+  s[11] = branch_to ((unsigned) (s + 11), (unsigned) (p + 1), 14);
+  s[12] = s[13] = 0;
+  *n += MSR_STUB_WORDS;
+  lsys3 (0xf0002, (unsigned) s, (unsigned) (s + MSR_STUB_WORDS), 0);	/* cacheflush */
   *p = br;
   ns.msr_stubbed++;
   return 1;

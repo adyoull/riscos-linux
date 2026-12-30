@@ -321,6 +321,9 @@ mod_init (const char *tail, int instance, void *pw)
     unsigned here;
     if ((vmode_now () & 0x1f) == 0x13)
       ns_svc_base = (unsigned) &here & ~0xfffffu;
+    /* (the MSR stubs know RISC OS's stacks by their addresses) */
+    if (ns_svc_base != 0xfa200000u)
+      nomsrstubs = 1;
   }
   {
     regs w = {{ (unsigned) "NativeSupport$NoSyncPatch", 0, -1, 0, 0 }};
