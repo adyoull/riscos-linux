@@ -147,7 +147,9 @@ void sc_handler(int service_number, _kernel_swi_regs *r, void *pw) {
       break;
 
     case Service_ModeExtension: {
-      if (r->r[2] <= 255 || (r->r[2] & 3)) break;
+      /* (a mode selector's address, or a mode number: unsigned, as a
+         selector on the SVC stack, above &80000000, is a negative int) */
+      if ((unsigned) r->r[2] <= 255 || (r->r[2] & 3)) break;
       struct {
         unsigned flags, x, y, log2bpp, frame_rate;
       } *mode = (void*)r->r[2];

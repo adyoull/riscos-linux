@@ -6,6 +6,23 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-61 (built 30 Dec 2026)
+
+5.31-60 plus the change below, from radrestoration's report (GitHub
+adyoull/riscos-linux issue 8: a QEMU window resized to a size not in the
+monitor file started RISC OS in 640x480 with "This screen mode is
+unsuitable for displaying the desktop").
+
+- **SocketKVM claims any size again** (`mixed/Linux/SocketKVM/c/main`,
+  Service_ModeExtension). It told a mode number (0-255) from a mode
+  selector's address with `r->r[2] <= 255`, but `_kernel_swi_regs` holds
+  ints: a selector above &80000000, as `*WimpMode` makes on the SVC stack
+  (at &FA2xxxxx since 5.31-45), is negative, so it was taken for a mode
+  number and never claimed. Now compared unsigned. Tested in the native
+  A72 VM: `*WimpMode X1000 Y700 C256` on 5.31-60 gave the error and kept
+  1280x800; on 5.31-61 the mode is 1000x700 in 256 colours, and
+  `*WimpMode X1280 Y800 C16M` goes back. ROM sha256 1f5bd4b3fd4d320b...
+
 ## 5.31-60 (built 29 Dec 2026)
 
 5.31-59 plus the change below, from David Sharp's report (GitHub
