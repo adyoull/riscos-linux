@@ -77,6 +77,10 @@
 
    Copyright (c) 2026 Andrew Youll. MIT licence (see LICENSE). */
 #include "cmodule.h"
+
+/* RISC OS's SWIs; from a trap's handler, with no interrupt taken during
+   them (modes.c) */
+static oserror *ns_swix (unsigned swi, regs *r);
 typedef unsigned char uint8_t;
 
 /* NativeSupport's SWI chunk (allocated by RISC OS Open, 7 Nov 2026; until
@@ -178,6 +182,7 @@ static struct
    inlines across them). Each says at its top what it is for. scan.c and
    sites.c (and privform.c) are also built into tools/nsscan, which runs the scanner over
    programs and modules on the build machine. */
+#define swix_regs ns_swix
 #include "sys.c"
 #include "sites.c"
 #include "scan.c"

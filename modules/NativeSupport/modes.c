@@ -282,6 +282,36 @@ sigmask_settle (void *uc, unsigned waiting_before)
     }
 }
 
+/* RISC OS's SWIs from a trap's handler. The handlers run on the port's
+   signal stack, in the HAL's pages; a SWI from one, with the vcpu in a
+   privileged mode, keeps the r13 it finds as that mode's. New signals are
+   blocked here, but an interrupt already waiting (the usual case: the
+   trap is a cache flush made with interrupts off) was taken as soon as
+   the SWI turned interrupts on, and its own SWIs then ran on the signal
+   stack: a C module's entry writes at the bottom of its stack's megabyte,
+   &20800000, and faults there (found with ADFFS: a GraphicsV call from an
+   interrupt, in the 0.4 s that a program's large slot takes to scan). So
+   the waiting interrupt is put aside for the SWI and given back after it:
+   it's taken when the interrupted code allows it, as it would have been.
+   (Another stack for the SWI wouldn't do: Linux starts the next signal at
+   the top of the signal stack when r13 isn't in it, over this handler.) */
+#undef swix_regs
+static oserror *
+ns_swix (unsigned swi, regs *r)
+{
+  unsigned here = (unsigned) __builtin_frame_address (0), v = get_tls ();
+  if (here - 0x20800000u >= 0x10000u || !v)	/* (a SWI's or a command's) */
+    return swix_regs (swi, r);
+  volatile uint8_t *w = (volatile uint8_t *) (v + VCPU_IRQ_PENDING);
+  unsigned waiting = *w;
+  *w = 0;
+  oserror *e = swix_regs (swi, r);
+  if (waiting)
+    *w = waiting;
+  return e;
+}
+#define swix_regs ns_swix
+
 /* The signal handlers: the event kept, the check, then the work */
 static void
 ill_handler (int sig, void *si, void *uc)
