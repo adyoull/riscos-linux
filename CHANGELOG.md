@@ -8,6 +8,67 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-61, riscos-support 1.0.0113-1, riscos-harddisc 1.0.0092-1)
+
+From GitHub: radrestoration's issues 3 (About this computer) and 8
+(*WimpMode), David Sharp's pull requests 6, 9 and 10 (merged as his
+commits, with ours after them).
+
+- **About this computer** (issue 3): Configure's new **About** plug-in
+  (`harddisc/extras/!ROLAbout`) shows RISC OS's version, its memory and
+  how much is free, NativeSupport's version and the screen mode; the
+  machine, its processor (each kind of core, how many, and their top
+  speed when Linux has cpufreq), Linux's memory, the displays connected
+  and the sound cards; the distribution, the kernel and how long it has
+  been running. Memory in GB to two places. **Save as text** opens it all
+  in Edit for a bug report or a forum post. init writes what RISC OS
+  can't see for itself to `/riscos/about` (`IXFS:$.riscos.about`, name=value
+  lines; `*Type` it without the desktop) every 10 seconds, in the
+  battery's loop: model=, cpu= (from each core's MIDR in sysfs, or a PC's
+  /proc/cpuinfo), arch=, kernel=, linux= (os-release), memory=, free=,
+  uptime=, display= (each connected DRM output and its first mode),
+  sound= (/proc/asound/cards). The window's icon is a stand-in (a monitor
+  with an "i", `harddisc/extras/ROLAbout-icon`) until there's artwork.
+- **NativeSupport 0.58** (David's PRs 9 and 10, then ours):
+  - Changing processor mode (MSR CPSR_c, MSR CPSR_fsxc, CPS) no longer
+    writes the six words below r13: in SYS mode r13 is the program's own,
+    and its data was overwritten (or, with no memory there, the
+    instruction failed). The trap's emulation switches the banked r13 and
+    r14 itself; the MSR CPSR_fsxc stub (ARMEABISupport's busy one) checks
+    r13 is one of RISC OS's stacks first and traps if not; MSR CPSR_c has
+    no stub again (it keeps the flags, which the check would change), so
+    it traps as before 0.53: about 1.5 us instead of 20 ns, on code that
+    runs a few thousand times in a ROBench run. A waiting interrupt that
+    the change lets in is taken exactly as the port's SetCPSR decides
+    (pending & ~mode).
+  - An interrupt waiting when a trap's handler calls a SWI is put aside
+    for the SWI and given back after: it was taken inside the SWI, on the
+    HAL's signal stack, where a C module's entry wrote at &20800000 and
+    faulted (a full synchronise of a large slot, 0.4 s of scanning).
+  - tools/nsscan builds again (22/22). A look-ahead to let MSR CPSR_c keep
+    a stub where the flags it leaves are never read was tried and dropped:
+    1 of the 39 in the modules riscos-harddisc ships qualified.
+  - Tested in the native A72 VM (5.31-60/61): a SYS-mode program pointing
+    r13 into a buffer and changing mode (CPSR_c and CPSR_fsxc, 200 times
+    with interrupts on and off), from application space (traps) and the
+    RMA (stubs): 0.57 overwrote 6 words each time, 0.58 none (3 runs
+    each); 20 full synchronises of a 32 MB slot: no fault with either
+    (the fault needs a C module's interrupt code, which the VM didn't
+    give); the desktop starts. Not tried on a Pi.
+- **rol-fb: Ctrl+Break could hang** with a second RISC OS thread busy
+  (David's PR 6): the last look at the thread left it running, so
+  PTRACE_DETACH failed and Linux held back RISC OS's end until that
+  thread was waited for. The last look now leaves it stopped, and the
+  SIGCHLD loop waits for every child and traced thread (`__WALL`). In a
+  test program: the old code's end not reported 2 of 2, the new reported
+  5 of 5.
+- **RISC OS 5.31-61** (issue 8): `*WimpMode` with a size not in the
+  monitor file gave "This screen mode is unsuitable for displaying the
+  desktop": SocketKVM's Service_ModeExtension compared the mode selector
+  as a signed number, and *WimpMode's is on the SVC stack, above
+  &80000000. In the VM: `*WimpMode X1000 Y700 C256` on 5.31-60 gave the
+  error, on 5.31-61 the mode (1000x700, 256 colours).
+
 ### Sound on the RockPro64 (29 Dec 2026; riscos-support 1.0.0112-1, riscos-kernel-generic 7.2.0-12)
 
 Norman Lawrence (ROOL forum): the RockPro64 image boots from SD, eMMC and

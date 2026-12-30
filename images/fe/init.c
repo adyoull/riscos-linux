@@ -6,6 +6,8 @@
  * Copyright (c) 2026 Andrew Youll. MIT licence. */
 #define _GNU_SOURCE
 #include <sys/statfs.h>
+#include <sys/utsname.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -696,6 +698,204 @@ battery_backstop (void)
   close (fd);
 }
 
+/* "About this computer" (Configure's About plug-in, *Type
+   IXFS:$.riscos.about): what RISC OS can't see for itself, as name=value
+   lines: model=, cpu= ("4 x Cortex-A72 at 1.80 GHz", or "2 x Cortex-A53
+   at 1.42 GHz + 4 x Cortex-A72 at 1.80 GHz": each kind's top speed, from
+   cpufreq, when Linux has it), arch= (the kernel's machine), kernel= (release and
+   version), linux= (the distribution's PRETTY_NAME), memory= and free=
+   (Linux's MemTotal and MemAvailable, MB), uptime= (seconds), display=
+   (each connected DRM output: name and its first mode), sound= (each
+   card's name). Rewritten every 10 seconds with the battery's state, so
+   free= and uptime= stay current. (GitHub issue 3, from radrestoration.) */
+#ifndef ABOUT_FILE
+#define ABOUT_FILE "/riscos/about"
+#endif
+static int
+about_read (const char *f, char *b, size_t n)
+{
+  int fd = open (f, O_RDONLY | O_CLOEXEC);
+  ssize_t r = fd >= 0 ? read (fd, b, n - 1) : -1;
+  if (fd >= 0)
+    close (fd);
+  b[r > 0 ? r : 0] = 0;
+  return r > 0;
+}
+
+static const char *
+about_core (unsigned imp, unsigned part)
+{
+  static const struct { unsigned short imp, part; const char *name; } t[] = {
+    { 0x41, 0xd03, "Cortex-A53" }, { 0x41, 0xd04, "Cortex-A35" },
+    { 0x41, 0xd05, "Cortex-A55" }, { 0x41, 0xd07, "Cortex-A57" },
+    { 0x41, 0xd08, "Cortex-A72" }, { 0x41, 0xd09, "Cortex-A73" },
+    { 0x41, 0xd0a, "Cortex-A75" }, { 0x41, 0xd0b, "Cortex-A76" },
+    { 0x41, 0xd0c, "Neoverse-N1" }, { 0x41, 0xd0d, "Cortex-A77" },
+    { 0x41, 0xd41, "Cortex-A78" }, { 0x41, 0xd44, "Cortex-X1" },
+    { 0x41, 0xd46, "Cortex-A510" }, { 0x41, 0xd47, "Cortex-A710" },
+    { 0x41, 0xd48, "Cortex-X2" }, { 0x41, 0xd4b, "Cortex-A78C" },
+    { 0x41, 0xd4c, "Cortex-X1C" }, { 0x41, 0xd4d, "Cortex-A715" },
+    { 0x41, 0xd4e, "Cortex-X3" }, { 0x41, 0xd80, "Cortex-A520" },
+    { 0x41, 0xd81, "Cortex-A720" }, { 0x41, 0xd82, "Cortex-X4" },
+    { 0x41, 0xd85, "Cortex-X925" }, { 0x41, 0xd87, "Cortex-A725" },
+    { 0x41, 0xd0e, "Cortex-A76AE" }, { 0x41, 0xd40, "Neoverse-V1" },
+    { 0x51, 0x001, "Oryon" }, { 0x51, 0x805, "Kryo 4xx Silver" },
+    { 0x51, 0x804, "Kryo 4xx Gold" }, { 0x61, 0x000, "Apple" },
+  };
+  for (size_t i = 0; i < sizeof t / sizeof t[0]; i++)
+    if (t[i].imp == imp && (t[i].part == part || imp == 0x61))
+      return t[i].name;
+  return NULL;
+}
+
+/* the processor: each core's MIDR (arm64 sysfs), counted by kind in the
+   order first seen; or /proc/cpuinfo's "model name" (a PC) */
+static void
+about_cpu (char *o, size_t n)
+{
+  char names[8][40];
+  int count[8], kinds = 0, cores = 0;
+  long khz[8];			/* each kind's top speed (cpufreq), 0 unknown */
+  for (int c = 0; c < 512; c++)
+    {
+      char f[96], b[32];
+      snprintf (f, sizeof f, "/sys/devices/system/cpu/cpu%d/regs/identification/midr_el1", c);
+      if (!about_read (f, b, sizeof b))
+	{
+	  snprintf (f, sizeof f, "/sys/devices/system/cpu/cpu%d", c);
+	  if (access (f, F_OK) != 0)
+	    break;
+	  cores++;
+	  continue;
+	}
+      unsigned long long m = strtoull (b, NULL, 16);
+      unsigned imp = (m >> 24) & 0xff, part = (m >> 4) & 0xfff;
+      char nm[40];
+      const char *k = about_core (imp, part);
+      if (k)
+	snprintf (nm, sizeof nm, "%s", k);
+      else
+	snprintf (nm, sizeof nm, "core &%02X/&%03X", imp, part);
+      int i;
+      for (i = 0; i < kinds && strcmp (names[i], nm); i++)
+	;
+      if (i == kinds && kinds < 8)
+	{
+	  snprintf (names[kinds], sizeof names[0], "%s", nm);
+	  khz[kinds] = 0;
+	  count[kinds++] = 0;
+	}
+      if (i < kinds)
+	{
+	  count[i]++;
+	  snprintf (f, sizeof f, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+	  if (about_read (f, b, sizeof b) && atol (b) > khz[i])
+	    khz[i] = atol (b);
+	}
+    }
+  o[0] = 0;
+  if (kinds)
+    {
+      for (int i = 0; i < kinds; i++)
+	{
+	  snprintf (o + strlen (o), n - strlen (o), "%s%d x %s", i ? " + " : "", count[i], names[i]);
+	  if (khz[i] > 0)
+	    snprintf (o + strlen (o), n - strlen (o), " at %ld.%02ld GHz",
+		      (khz[i] + 5000) / 1000000, (khz[i] + 5000) / 10000 % 100);
+	}
+      return;
+    }
+  char ci[8192], *p;
+  if (about_read ("/proc/cpuinfo", ci, sizeof ci) && (p = strstr (ci, "model name")) && (p = strchr (p, ':')))
+    {
+      p += 1 + strspn (p + 1, " \t");
+      snprintf (o, n, "%d x %.*s", cores ? cores : 1, (int) strcspn (p, "\n"), p);
+      char b[32], *q;
+      long k = about_read ("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", b, sizeof b) ? atol (b) : 0;
+      if (k <= 0 && (q = strstr (ci, "cpu MHz")) && (q = strchr (q, ':')))
+	k = (long) (atof (q + 1) * 1000);
+      if (k > 0 && !strstr (o, "Hz"))	/* (Intel's names have it) */
+	snprintf (o + strlen (o), n - strlen (o), " at %ld.%02ld GHz",
+		  (k + 5000) / 1000000, (k + 5000) / 10000 % 100);
+    }
+  else if (cores)
+    snprintf (o, n, "%d cores", cores);
+}
+
+static long long
+about_meminfo (const char *mi, const char *key)
+{
+  const char *p = strstr (mi, key);
+  return p ? strtoll (p + strlen (key), NULL, 10) / 1024 : -1;
+}
+
+static void
+about_write (void)
+{
+  char cpu[256], b[4096], tmp[] = ABOUT_FILE ".new";
+  FILE *f = fopen (tmp, "w");
+  if (!f)
+    return;
+  about_cpu (cpu, sizeof cpu);
+  struct utsname u;
+  if (uname (&u))
+    memset (&u, 0, sizeof u);
+  fprintf (f, "model=%s\ncpu=%s\narch=%s\nkernel=%s %s\n", model, cpu,
+	   u.machine, u.release, u.version);
+  /* the distribution: PRETTY_NAME="..." */
+  char *p;
+  if ((about_read ("/etc/os-release", b, sizeof b) || about_read ("/usr/lib/os-release", b, sizeof b))
+      && (p = strstr (b, "PRETTY_NAME=")))
+    {
+      p += 12;
+      if (*p == '"')
+	p++;
+      fprintf (f, "linux=%.*s\n", (int) strcspn (p, "\"\n"), p);
+    }
+  if (about_read ("/proc/meminfo", b, sizeof b))
+    fprintf (f, "memory=%lld\nfree=%lld\n", about_meminfo (b, "MemTotal:"),
+	     about_meminfo (b, "MemAvailable:"));
+  if (about_read ("/proc/uptime", b, sizeof b))
+    fprintf (f, "uptime=%lld\n", strtoll (b, NULL, 10));
+  /* each connected output: "HDMI-A-1 1920x1080" */
+  DIR *d = opendir ("/sys/class/drm");
+  struct dirent *e;
+  while (d && (e = readdir (d)) != NULL)
+    {
+      char fn[300], mode[64];
+      if (strncmp (e->d_name, "card", 4) || !strchr (e->d_name, '-'))
+	continue;
+      snprintf (fn, sizeof fn, "/sys/class/drm/%s/status", e->d_name);
+      if (!about_read (fn, b, 32) || strncmp (b, "connected", 9))
+	continue;
+      snprintf (fn, sizeof fn, "/sys/class/drm/%s/modes", e->d_name);
+      if (!about_read (fn, mode, sizeof mode))
+	mode[0] = 0;
+      mode[strcspn (mode, "\n")] = 0;
+      fprintf (f, "display=%s%s%s\n", strchr (e->d_name, '-') + 1, mode[0] ? " " : "", mode);
+    }
+  if (d)
+    closedir (d);
+  /* " 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0": the part after " - " */
+  if (about_read ("/proc/asound/cards", b, sizeof b))
+    for (char *l = b; *l; )
+      {
+	char *nl = strchr (l, '\n');
+	size_t len = nl ? (size_t) (nl - l) : strlen (l);
+	char *dash = strstr (l, " - ");
+	if (l[0] == ' ' || (l[0] >= '0' && l[0] <= '9'))
+	  if (dash && dash < l + len && isdigit ((unsigned char) l[strspn (l, " ")]))
+	    fprintf (f, "sound=%.*s\n", (int) (l + len - dash - 3), dash + 3);
+	if (!nl)
+	  break;
+	l = nl + 1;
+      }
+  if (fclose (f) == 0)
+    rename (tmp, ABOUT_FILE);
+  else
+    unlink (tmp);
+}
+
 static void
 battery_daemon (void)
 {
@@ -705,6 +905,7 @@ battery_daemon (void)
   for (;;)
     {
       battery_backstop ();
+      about_write ();
       int have = battery_scan ();
       if (have != had && (have || had > 0))
 	say (have ? "A battery: its state is in /riscos/battery/status%s"

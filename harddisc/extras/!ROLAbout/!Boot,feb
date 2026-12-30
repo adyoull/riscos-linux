@@ -1,0 +1,3 @@
+| ROLAbout: Configure's About plug-in (about this computer)
+If "<ROLAbout$Dir>" = "" then Set ROLAbout$Dir <Obey$Dir>
+IconSprites <ROLAbout$Dir>.!Sprites

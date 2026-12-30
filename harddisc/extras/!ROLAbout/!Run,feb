@@ -1,0 +1,5 @@
+| ROLAbout: Configure's About plug-in (about this computer)
+Set ROLAbout$Dir <Obey$Dir>
+IconSprites <ROLAbout$Dir>.!Sprites
+WimpSlot -min 96k -max 96k
+BASIC -quit <ROLAbout$Dir>.!RunImage %*0

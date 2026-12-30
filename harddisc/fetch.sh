@@ -75,6 +75,8 @@ cp -a "$extras/!DiscIcon" "$boot/Resources/"
 # Wi-Fi); !DiscIcon's !Run starts it
 cp -a "$extras/!NetWatch" "$boot/Resources/"
 cp -a "$extras/!ROLUpdate" "$boot/Resources/Configure/"
+# Configure's About ("About this computer": RISC OS, the machine, Linux)
+cp -a "$extras/!ROLAbout" "$boot/Resources/Configure/"
 # root certificates for https (PackMan), and PackMan's sources with ours
 cp -a "$extras/!CaCertificates" "$boot/Resources/"
 mkdir -p "$boot/Choices/PackMan" && cp "$extras/Choices/PackMan/Sources,fff" "$boot/Choices/PackMan/"

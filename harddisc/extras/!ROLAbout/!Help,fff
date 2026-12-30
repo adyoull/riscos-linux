@@ -1,0 +1,23 @@
+About                                             RISC OS on Linux
+=====
+Configure's About shows, at a glance, what this RISC OS is running on:
+
+RISC OS        its version, its memory (and how much is free), the
+               NativeSupport version (when RISC OS runs directly on the
+               processor) and the screen mode
+This computer  the machine's name, its processor (each kind of core and
+               how many), Linux's memory, the displays connected and the
+               sound cards
+Linux          the distribution, the kernel and how long it has been
+               running
+
+Linux's side is read from IXFS:$.riscos.about, which RISC OS on Linux
+writes every 10 seconds (riscos-support 1.0.0113-1 or later); *Type it
+to see it without the desktop.
+
+  Save as text   puts it all in a text file and opens it, to copy into a
+                 bug report or a forum post
+  Refresh        reads it all again
+  Close          closes the window (Return and Escape do too)
+
+Andrew Youll, 2026. MIT licence.

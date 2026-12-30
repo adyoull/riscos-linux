@@ -1,0 +1,12 @@
+ROLAbout-icon: the icon and window of Configure's About plug-in
+(harddisc/extras/!ROLAbout, "About this computer").
+
+rolabout-icon.png is a stand-in (a monitor with a blue "i"), drawn with PIL
+on 30 Dec 2026, until the owner supplies artwork.
+
+  python3 -I harddisc/extras/ROLAbout-icon/mksprites.py 'harddisc/extras/!ROLAbout'
+  python3 -I harddisc/extras/ROLAbout-icon/mktemplates.py 'harddisc/extras/!ROLAbout/Templates,fec'
+
+mksprites.py is Strada's sprite tool (as NativeApps-icon's, BSD-2-Clause);
+mktemplates.py writes the window (see its docstring for the icon numbers
+the program relies on).

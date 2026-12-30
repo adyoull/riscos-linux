@@ -1,0 +1,244 @@
+REM >!RunImage
+REM ROLAbout: Configure's About plug-in, "About this computer": RISC OS's
+REM version, memory, NativeSupport and screen, and from Linux the machine,
+REM its processor, memory, display and sound, the distribution, kernel
+REM and how long it has been running. The Linux side's init writes what
+REM RISC OS can't see for itself to IXFS:$.riscos.about every 10 seconds
+REM (riscos-support 1.0.0113-1 or later); the window follows it while it
+REM is open. "Save as text" puts it all in a text file and opens it, for
+REM a bug report or a forum post. (GitHub issue 3, from radrestoration.)
+REM Copyright (c) 2026 Andrew Youll. MIT licence.
+ON ERROR ERROR EXT 0,REPORT$+" (line "+STR$ERL+")"
+DIM blk% 4096, ind% 8192, tbuf% 4096, tname% 16
+NROWS%=12 : FIELD0%=7 : BUTTONS%=30
+DIM val$(NROWS%-1), lab$(NROWS%-1)
+task%=0 : win%=0 : quit%=FALSE : about$="IXFS:$.riscos.about"
+title$="About this computer"
+DIM msgs% 8 : msgs%!0=&502 : msgs%!4=0
+SYS "Wimp_Initialise",380,&4B534154,title$,msgs% TO ,task%
+PROCtemplates
+PROCfill
+PROCopen
+ON ERROR PROCerror
+REPEAT
+  SYS "OS_ReadMonotonicTime" TO now%
+  SYS "Wimp_PollIdle",&3830,blk%,now%+1000 TO reason%
+  CASE reason% OF
+    WHEN 0 : PROCfill
+    WHEN 2 : SYS "Wimp_OpenWindow",,blk%
+    WHEN 3 : IF blk%!0=win% THEN quit%=TRUE
+    WHEN 6 : PROCclick(blk%!12,blk%!16,blk%!8)
+    WHEN 8 : PROCkey(blk%!24)
+    WHEN 17,18
+      CASE blk%!16 OF
+        WHEN 0 : quit%=TRUE
+        WHEN &502 : PROChelp
+      ENDCASE
+  ENDCASE
+UNTIL quit%
+SYS "Wimp_CloseDown",task%,&4B534154
+END
+
+DEF PROCerror
+LOCAL e%
+e%=blk%+3000
+!e%=0 : $(e%+4)=REPORT$+CHR$0
+SYS "Wimp_ReportError",e%,%10001,title$
+ENDPROC
+
+DEF PROCtemplates
+LOCAL indp%,i%
+indp%=ind%
+$tname%="main"
+SYS "Wimp_OpenTemplate",,"<ROLAbout$Dir>.Templates"
+SYS "Wimp_LoadTemplate",,tbuf%,indp%,ind%+8192,-1,tname%,0 TO ,,indp%
+SYS "Wimp_CreateWindow",,tbuf% TO win%
+SYS "Wimp_CloseTemplate"
+REM the rows' labels, for the saved text
+FOR i%=0 TO NROWS%-1 : lab$(i%)=FNicon_text(FIELD0%-1+2*i%) : NEXT
+ENDPROC
+
+DEF PROCopen
+LOCAL b%,sw%,sh%,x%,y%,a$,i%,w%,h%,ex%,ey%
+b%=blk%
+!b%=win% : SYS "Wimp_GetWindowState",,b%
+w%=b%!12-b%!4 : h%=b%!16-b%!8
+SYS "OS_ReadModeVariable",-1,11 TO ,,sw%
+SYS "OS_ReadModeVariable",-1,12 TO ,,sh%
+SYS "OS_ReadModeVariable",-1,4 TO ,,ex%
+SYS "OS_ReadModeVariable",-1,5 TO ,,ey%
+sw%=(sw%+1)<<ex% : sh%=(sh%+1)<<ey%
+x%=(sw%-w%)DIV2 : y%=(sh%+h%)DIV2
+REM Configure starts plug-ins with "-openat x y"
+SYS "OS_GetEnv" TO a$
+i%=INSTR(a$,"-openat ")
+IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
+IF y%>sh%-40 THEN y%=sh%-40
+IF y%-h%<0 THEN y%=h%
+b%!0=win% : b%!4=x% : b%!8=y%-h% : b%!12=x%+w% : b%!16=y%
+b%!20=0 : b%!24=0 : b%!28=-1
+SYS "Wimp_OpenWindow",,b%
+SYS "Wimp_SetCaretPosition",win%,-1,0,0,1<<25,0
+ENDPROC
+
+REM --- what goes in the fields ---------------------------------------------
+
+DEF PROCfill
+LOCAL i%,f%,l$,k$,v$,disp$,snd$,arch$,mem%,free%,a%,b%,c%,e%,fl%
+FOR i%=0 TO NROWS%-1 : val$(i%)="" : NEXT
+REM RISC OS: *FX 0's version string
+SYS "XOS_Byte",0,0 TO e%;fl%
+IF fl% AND 1 THEN val$(0)=FNstr0(e%+4)
+REM its memory: the pages it has, and the Wimp's free pool
+SYS "OS_ReadMemMapInfo" TO a%,b%
+SYS "Wimp_SlotSize",-1,-1 TO ,,c%
+val$(1)=FNmb((a%/1024)*(b%/1024))+", "+FNmb(c%/1048576)+" free"
+REM NativeSupport: its version, or why there's none
+SYS "XOS_Module",18,"NativeSupport" TO ,,,b%;fl%
+IF fl% AND 1 THEN
+  val$(2)="not loaded (RISC OS isn't running directly on the processor)"
+ELSE
+  v$=FNstr0(b%+b%!&14) : i%=INSTR(v$,CHR$9)
+  IF i% THEN v$=MID$(v$,i%+1)
+  i%=INSTR(v$,")") : IF i% THEN v$=LEFT$(v$,i%)
+  val$(2)=v$
+ENDIF
+REM the screen mode
+SYS "OS_ReadModeVariable",-1,11 TO ,,a%
+SYS "OS_ReadModeVariable",-1,12 TO ,,b%
+SYS "OS_ReadModeVariable",-1,9 TO ,,c%
+CASE c% OF
+  WHEN 0 : v$="2"
+  WHEN 1 : v$="4"
+  WHEN 2 : v$="16"
+  WHEN 3 : v$="256"
+  WHEN 4 : v$="32 thousand"
+  WHEN 5 : v$="16 million"
+  OTHERWISE : v$="?"
+ENDCASE
+val$(3)=STR$(a%+1)+" x "+STR$(b%+1)+", "+v$+" colours"
+REM Linux's side, from init's file
+f%=0
+SYS "XOS_Find",&4F,about$ TO f%;fl%
+IF fl% AND 1 THEN f%=0
+IF f%=0 THEN
+  val$(4)="not known: this needs riscos-support 1.0.0113-1 or later (Configure, Updates)"
+ELSE
+  WHILE NOT EOF#f%
+    l$=GET$#f% : i%=INSTR(l$,"=")
+    IF i% THEN
+      k$=LEFT$(l$,i%-1) : v$=MID$(l$,i%+1)
+      CASE k$ OF
+        WHEN "model" : val$(4)=v$
+        WHEN "cpu" : val$(5)=v$
+        WHEN "arch" : arch$=v$
+        WHEN "memory" : mem%=VAL(v$)
+        WHEN "free" : free%=VAL(v$) : val$(6)=FNmb(mem%)+", "+FNmb(free%)+" free"
+        WHEN "display" : IF disp$="" THEN disp$=v$ ELSE disp$+=", "+v$
+        WHEN "sound" : IF snd$="" THEN snd$=v$ ELSE snd$+=", "+v$
+        WHEN "linux" : val$(9)=v$
+        WHEN "kernel" : val$(10)=v$
+        WHEN "uptime" : val$(11)=FNtime(VAL(v$))
+      ENDCASE
+    ENDIF
+  ENDWHILE
+  CLOSE#f%
+  IF val$(4)="" THEN val$(4)="(Linux doesn't say)"
+  IF arch$<>"" AND val$(5)<>"" THEN val$(5)+=" ("+arch$+")"
+  IF disp$="" THEN disp$="none found by Linux (a virtual machine's own screen?)"
+  IF snd$="" THEN snd$="none"
+  val$(7)=disp$ : val$(8)=snd$
+ENDIF
+FOR i%=0 TO NROWS%-1 : PROCset(FIELD0%+2*i%,val$(i%)) : NEXT
+ENDPROC
+
+REM megabytes as "512 MB" or "2.60 GB" (two places, in whole numbers:
+REM BASIC's STR$ of a real can show 2.5999999996)
+DEF FNmb(m)
+LOCAL t%
+IF m<1024 THEN =STR$(INT(m+0.5))+" MB"
+t%=INT(m*100/1024+0.5)
+=STR$(t% DIV 100)+"."+RIGHT$("0"+STR$(t% MOD 100),2)+" GB"
+
+DEF FNtime(s%)
+LOCAL d%,h%,m%
+d%=s% DIV 86400 : h%=(s% DIV 3600) MOD 24 : m%=(s% DIV 60) MOD 60
+IF d% THEN =STR$d%+" day"+FNs(d%)+" "+STR$h%+" h"
+IF h% THEN =STR$h%+" h "+STR$m%+" min"
+=STR$m%+" min"
+
+DEF FNs(n%) IF n%=1 THEN ="" ELSE ="s"
+
+REM a string ended by a control character (a tab is kept: a module's help)
+DEF FNstr0(a%)
+LOCAL s$
+WHILE (?a%>=32 OR ?a%=9) AND LEN(s$)<250 : s$+=CHR$?a% : a%+=1 : ENDWHILE
+=s$
+
+DEF FNicon_text(i%)
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+=FNstr0(blk%!28)
+
+REM a field's text (indirected, 160 bytes), cut to fit, redrawn
+DEF PROCset(i%,t$)
+blk%!0=win% : blk%!4=i%
+SYS "Wimp_GetIconState",,blk%
+IF FNstr0(blk%!28)=LEFT$(t$,159) THEN ENDPROC
+$(blk%!28)=LEFT$(t$,159)
+blk%!0=win% : blk%!4=i% : blk%!8=0 : blk%!12=0
+SYS "Wimp_SetIconState",,blk%
+ENDPROC
+
+REM --- clicks, keys, help --------------------------------------------------
+
+DEF PROCclick(w%,i%,b%)
+IF w%<>win% THEN ENDPROC
+CASE i% OF
+  WHEN BUTTONS% : PROCsave
+  WHEN BUTTONS%+1 : PROCfill
+  WHEN BUTTONS%+2 : IF b%<>1 THEN quit%=TRUE
+ENDCASE
+ENDPROC
+
+DEF PROCkey(k%)
+CASE k% OF
+  WHEN 13,27 : quit%=TRUE
+  OTHERWISE : SYS "Wimp_ProcessKey",k%
+ENDCASE
+ENDPROC
+
+REM everything as text, opened in the editor (the scrap folder)
+DEF PROCsave
+LOCAL f%,i%,n$
+PROCfill
+n$="<Wimp$ScrapDir>.AboutROL"
+f%=OPENOUT n$
+BPUT#f%,title$
+FOR i%=0 TO NROWS%-1
+  IF i%=0 THEN BPUT#f%,"" : BPUT#f%,"RISC OS"
+  IF i%=4 THEN BPUT#f%,"" : BPUT#f%,"This computer"
+  IF i%=9 THEN BPUT#f%,"" : BPUT#f%,"Linux"
+  BPUT#f%,"  "+lab$(i%)+": "+STRING$(14-LEN(lab$(i%))," ")+val$(i%)
+NEXT
+CLOSE#f%
+OSCLI "SetType "+n$+" Text"
+SYS "Wimp_StartTask","Filer_Run "+n$
+ENDPROC
+
+DEF PROChelp
+LOCAL w%,i%,h$
+w%=blk%!32 : i%=blk%!36
+IF w%<>win% THEN ENDPROC
+CASE i% OF
+  WHEN BUTTONS% : h$="Click to put all of this in a text file and open it, to copy into a bug report or a forum post."
+  WHEN BUTTONS%+1 : h$="Click to read it all again. (It's read again every 10 seconds anyway.)"
+  WHEN BUTTONS%+2 : h$="Click to close this window."
+  OTHERWISE : h$="This window shows RISC OS's version and memory, and what Linux says of the computer it runs on: its processor, memory, display, sound and kernel."
+ENDCASE
+h$=LEFT$(h$,230)
+blk%!12=blk%!8 : blk%!16=&503
+$(blk%+20)=h$ : blk%?(20+LEN(h$))=0
+blk%!0=(24+LEN(h$)) AND NOT 3
+SYS "Wimp_SendMessage",17,blk%,blk%!4
+ENDPROC
