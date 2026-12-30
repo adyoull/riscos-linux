@@ -1,6 +1,7 @@
-About                                             RISC OS on Linux
-=====
-Configure's About shows, at a glance, what this RISC OS is running on:
+System Info                                       RISC OS on Linux
+===========
+Configure's System Info ("About this computer") shows, at a glance, what
+this RISC OS is running on:
 
 RISC OS        its version, its memory (and how much is free), the
                NativeSupport version (when RISC OS runs directly on the

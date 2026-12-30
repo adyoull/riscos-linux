@@ -1,8 +1,8 @@
 # Messages file for ROLAbout
-_TaskName:About this computer
+_TaskName:System Info
 _Purpose:About this computer (RISC OS on Linux)
 _Author:Andrew Youll, 2026
-_Version:1.00 (30-Dec-26)
-_ConfigText:About
+_Version:1.01 (30-Dec-26)
+_ConfigText:System Info
 _ConfigHelp:Click SELECT to see RISC OS's version and memory, and the computer it runs on: its processor, memory, display, sound and Linux.
 _ConfigSprite:co_rolabout

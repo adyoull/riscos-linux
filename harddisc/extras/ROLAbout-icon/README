@@ -1,8 +1,9 @@
-ROLAbout-icon: the icon and window of Configure's About plug-in
+ROLAbout-icon: the icon and window of Configure's System Info plug-in
 (harddisc/extras/!ROLAbout, "About this computer").
 
-rolabout-icon.png is a stand-in (a monitor with a blue "i"), drawn with PIL
-on 30 Dec 2026, until the owner supplies artwork.
+rolabout-icon.png came from the owner (Andrew Youll, 30 Dec 2026), as
+supplied: a panel of green, red and orange bars with a blue "i" disc. Its
+background is transparent.
 
   python3 -I harddisc/extras/ROLAbout-icon/mksprites.py 'harddisc/extras/!ROLAbout'
   python3 -I harddisc/extras/ROLAbout-icon/mktemplates.py 'harddisc/extras/!ROLAbout/Templates,fec'

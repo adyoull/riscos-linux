@@ -698,7 +698,7 @@ battery_backstop (void)
   close (fd);
 }
 
-/* "About this computer" (Configure's About plug-in, *Type
+/* "About this computer" (Configure's System Info plug-in, *Type
    IXFS:$.riscos.about): what RISC OS can't see for itself, as name=value
    lines: model=, cpu= ("4 x Cortex-A72 at 1.80 GHz", or "2 x Cortex-A53
    at 1.42 GHz + 4 x Cortex-A72 at 1.80 GHz": each kind's top speed, from

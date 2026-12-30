@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""ROLAbout (Configure's About plug-in): its sprite files from
+"""ROLAbout (Configure's System Info plug-in): its sprite files from
 rolabout-icon.png.
 
 Copied from NativeApps-icon/mksprites.py (itself riscos-webkit's
 package/minibrowser/icon/mksprites.py, Strada's sprite tool, the owner's,
 BSD-2-Clause) with only the picture's and the sprites' names changed.
 
-rolabout-icon.png is a stand-in drawn with PIL (30 Dec 2026: a monitor with
-a blue "i" disc), until the owner supplies artwork; its background is
-transparent.
+rolabout-icon.png is the owner's artwork (30 Dec 2026: a panel of green,
+red and orange bars with a blue "i" disc), as he supplied it; its
+background is transparent.
 
 The artwork is wider than it is high: a sprite is as big as the artwork
 itself, with no empty rows above and below it.

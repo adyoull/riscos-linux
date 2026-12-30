@@ -8,14 +8,15 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
-### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-61, riscos-support 1.0.0113-1, riscos-harddisc 1.0.0092-1)
+### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-61, riscos-support 1.0.0113-1, riscos-harddisc 1.0.0093-1)
 
 From GitHub: radrestoration's issues 3 (About this computer) and 8
 (*WimpMode), David Sharp's pull requests 6, 9 and 10 (merged as his
 commits, with ours after them).
 
-- **About this computer** (issue 3): Configure's new **About** plug-in
-  (`harddisc/extras/!ROLAbout`) shows RISC OS's version, its memory and
+- **About this computer** (issue 3): Configure's new **System Info**
+  plug-in (`harddisc/extras/!ROLAbout`; "About" in riscos-harddisc
+  1.0.0092-1, delivered but not published) shows RISC OS's version, its memory and
   how much is free, NativeSupport's version and the screen mode; the
   machine, its processor (each kind of core, how many, and their top
   speed when Linux has cpufreq), Linux's memory, the displays connected
@@ -27,8 +28,9 @@ commits, with ours after them).
   battery's loop: model=, cpu= (from each core's MIDR in sysfs, or a PC's
   /proc/cpuinfo), arch=, kernel=, linux= (os-release), memory=, free=,
   uptime=, display= (each connected DRM output and its first mode),
-  sound= (/proc/asound/cards). The window's icon is a stand-in (a monitor
-  with an "i", `harddisc/extras/ROLAbout-icon`) until there's artwork.
+  sound= (/proc/asound/cards). The icon is the owner's artwork
+  (`harddisc/extras/ROLAbout-icon`, made into sprites with Strada's sprite
+  tool; 1.0.0092-1 had a stand-in).
 - **NativeSupport 0.58** (David's PRs 9 and 10, then ours):
   - Changing processor mode (MSR CPSR_c, MSR CPSR_fsxc, CPS) no longer
     writes the six words below r13: in SYS mode r13 is the program's own,

@@ -1,5 +1,5 @@
 REM >!RunImage
-REM ROLAbout: Configure's About plug-in, "About this computer": RISC OS's
+REM ROLAbout: Configure's System Info plug-in, "About this computer": RISC OS's
 REM version, memory, NativeSupport and screen, and from Linux the machine,
 REM its processor, memory, display and sound, the distribution, kernel
 REM and how long it has been running. The Linux side's init writes what
