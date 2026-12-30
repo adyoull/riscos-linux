@@ -249,7 +249,6 @@ abort_instead (unsigned w, unsigned faults_before, void *si, void *uc)
    vcpu's waiting interrupt changed while the handler ran, the mask it
    returns with is made to match. */
 #define UC_SIGMASK(uc)	((unsigned *) ((char *) (uc) + 104))
-#define VCPU_IRQ_PENDING 12
 #define ASYNC_LO	0xbffffb15u	/* all but SIGINT, ILL, ABRT, BUS, FPE, SEGV, SYS */
 static unsigned
 irq_waiting (void)

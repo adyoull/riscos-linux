@@ -3,6 +3,7 @@
 /* ------------------------------------------------------------------------
    MRS/MSR CPSR and CPS, through the port's SetCPSR routines (as the test
    bed's QEMU does: qemu/ patch item 4) */
+static unsigned bank (unsigned mode);
 static int
 emulate_psr (unsigned *R, unsigned insn)
 {
@@ -49,24 +50,70 @@ emulate_psr (unsigned *R, unsigned insn)
     }
   else
     return 0;
-  if (!(fields & 1))
+  /* what it sets of the flags (N Z C V Q) and GE */
+  unsigned fmask = (fields & 8 ? 0xf8000000u : 0) | (fields & 4 ? 0x000f0000u : 0);
+  unsigned flags = (cpsr & ~fmask) | (val & fmask);
+  if (!(fields & 1) || (vmode & 0x1f) == 0x10)
     {
-      /* flags only (not patched, but here from a trap?): as the CPU does */
-      if (fields & 8)
-	R[16] = (R[16] & ~0xf8000000u) | (val & 0xf8000000u);
+      /* flags only (not patched, but here from a trap?), or USR mode, where
+	 the control field can't be written: as the CPU does */
+      R[16] = flags;
       R[15] = pc + 4;
       return 1;
     }
-  if ((vmode & 0x1f) == 0x10)
+  unsigned m = val & 0xdf;				/* never Thumb */
+  if (valid_mode (vmode) && valid_mode (m))
     {
-      /* USR mode: the control field can't be written (as on a real CPU);
-	 MSR still sets the flags */
-      if (fields & 8)
-	R[16] = (R[16] & ~0xf8000000u) | (val & 0xf8000000u);
-      R[15] = pc + 4;
+      /* The switch itself is done here: r13 and r14 into the old mode's
+	 bank and out of the new one's, and the mode byte. The port's
+	 routine does the same, but takes a frame from below r13, and r13
+	 needn't be a stack: in SYS mode it is the program's own, and what
+	 is below it was overwritten (or, with no memory there, this
+	 failed). A real CPU writes nothing. (No interrupt can come between
+	 these: the handler has their signals blocked.) */
+      unsigned *ob = (unsigned *) (vcpu + bank (vmode));
+      unsigned *nb = (unsigned *) (vcpu + bank (m));
+      if ((m & 0x80) || !*(volatile uint8_t *) (vcpu + VCPU_IRQ_PENDING))
+	{
+	  if (ob != nb)
+	    {
+	      ob[0] = R[13];
+	      ob[1] = R[14];
+	      R[13] = nb[0];
+	      R[14] = nb[1];
+	    }
+	  *(volatile uint8_t *) (vcpu + VCPU_CPSR) = m;
+	  R[16] = flags;
+	  R[15] = pc + 4;
+	  return 1;
+	}
+      /* An interrupt is waiting and this lets it in: the port's routine
+	 takes it, from SVC mode with I still set, so that its frame goes
+	 on SVC's stack (free below r13: SWIs and interrupts use it). The
+	 frame first: if it faults, nothing has changed. */
+      unsigned *sb = (unsigned *) (vcpu + bank (0x13));
+      unsigned *s = (unsigned *) (ob == sb ? R[13] : sb[0]) - 6;
+      s[0] = R[0];
+      s[1] = R[1];
+      s[2] = R[2];
+      s[3] = R[3];
+      s[4] = R[12];
+      s[5] = ob == sb ? R[14] : sb[1];
+      if (ob != sb)
+	{
+	  ob[0] = R[13];
+	  ob[1] = R[14];
+	}
+      *(volatile uint8_t *) (vcpu + VCPU_CPSR) = 0x93 | (vmode & 0x40);
+      R[16] = flags;
+      R[13] = (unsigned) s;
+      R[1] = m;
+      R[14] = pc;		/* the routine returns to lr + 4 */
+      R[15] = SETCPSR_C_UNSTACK;
       return 1;
     }
-  r1 = val & 0xdf;					/* never Thumb */
+  /* (a mode the vcpu has no bank for: all of it left to the port) */
+  r1 = m;
   entry = SETCPSR_C_UNSTACK;
   if (fields & 8)
     {
