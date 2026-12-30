@@ -172,7 +172,7 @@ static struct
   unsigned cp15_barriers, cp15_rewritten, abtdump_sw;
   unsigned da_low, da_high, da_over;
   int tchk_ok;
-  unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24, lowda, aplread, sync_emul,
+  unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, stubbed_late, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24, lowda, aplread, sync_emul,
     pmp_swis, ioc, aborts, kpmp_ops, reports, sync_jit, aeabi105, mask_freed, mask_blocked,
     selfread,
     elf_starts;			/* (0.57) ELF programs patched at their start */

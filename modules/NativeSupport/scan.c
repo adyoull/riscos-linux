@@ -776,6 +776,44 @@ elf_code_from (unsigned lo, unsigned hi)
   return (lo + (end - base_v) + 3) & ~3u;
 }
 
+/* (0.60) Stubs straight away only in the ROM. Elsewhere (modules in the
+   RMA, code put there) an MRS or MSR CPSR starts as a UDF, and becomes a
+   branch to a stub once it has trapped STUB_AFTER times from where it was
+   patched (stub_hot, from the trap). A branch is relative to where it is:
+   code that copies its own instructions somewhere else (ADFFS copies its
+   Error and Exit handlers into an RMA block at start-up, without
+   OS_SynchroniseCodeAreas) copied the branch too, and the copy jumped
+   to wherever the branch then pointed (ZeroPain's workspace, Jon Abbott's
+   find). A UDF works anywhere (site_at takes a PSR site's UDF at any
+   address). Code copied after it has become hot still copies the branch,
+   as before; such code is rarer than code copied once at start-up. */
+#define STUB_AFTER 32
+static int
+in_rom (const unsigned *p)
+{
+  return (unsigned) p - ROM_LO < ROM_HI - ROM_LO;
+}
+
+/* From the trap (a signal handler: no SWIs; the site is known to be
+   readable, as it just trapped): the site at pc, a PSR site's own UDF,
+   has trapped often enough. Returns 1 if it is now a branch to a stub. */
+static int
+stub_hot (struct site *s, unsigned pc)
+{
+  unsigned *p = (unsigned *) pc;
+  if (s->addr != pc || s->kind != KIND_PSR || in_rom (p) || pc < 0x20000000u)
+    return 0;
+  unsigned u = *p;
+  *p = s->orig;
+  int ok = (s->orig & 0x0fff0fffu) == 0x010f0000u ? mrs_stub (p) : msr_stub (p);
+  if (!ok)
+    *p = u;
+  lsys3 (0xf0002, pc, pc + 4, 0);	/* cacheflush */
+  if (ok)
+    ns.stubbed_late++;
+  return ok;
+}
+
 static unsigned
 patch_range (unsigned lo, unsigned hi)
 {
@@ -792,10 +830,9 @@ patch_range (unsigned lo, unsigned hi)
 	   (CMHG's veneer templates in the DDE's ROM build), and a copy of
 	   the branch can't be told from any other branch there; a UDF can,
 	   and is put back as it's written to a file (unpatch_copies) */
-	if ((*p & 0x0fff0fffu) == 0x010f0000u && (unsigned) p >= 0x20000000u
-	    && mrs_stub (p))
+	if ((*p & 0x0fff0fffu) == 0x010f0000u && in_rom (p) && mrs_stub (p))
 	  n++;
-	else if ((unsigned) p >= 0x20000000u && msr_stub (p))
+	else if (in_rom (p) && msr_stub (p))
 	  n++;
 	else if (site_add (p, KIND_PSR))
 	  n++;

@@ -928,6 +928,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Interrupt signals kept blocked after a trap: ", ns.mask_blocked);
   line_out ("MRS done without a signal (sites): ", ns.stubbed);
   line_out ("MSR done without a signal (sites): ", ns.msr_stubbed);
+  line_out ("Of them, stubbed once busy (outside the ROM): ", ns.stubbed_late);
   line_out ("PSR instructions done: ", ns.emul_psr);
   line_out ("Other privileged instructions done: ", ns.emul_priv);
   line_out ("Directory reads: ", ns.getdents);

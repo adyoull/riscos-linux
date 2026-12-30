@@ -443,6 +443,12 @@ ill_body (int sig, void *si, void *uc)
 	  unsigned k = s - sites;
 	  site_hits[2 * k]++;
 	  site_hits[2 * k + 1] = pc;
+	  /* (0.60) a hot PSR site outside the ROM: a branch to a stub now */
+	  if (site_hits[2 * k] == STUB_AFTER && s->addr == pc)
+	    {
+	      struct pargs a = { 0, 0, k, pc };
+	      probe_call (p_stub_hot, &a);
+	    }
 	}
       if (!s)
 	trap_count (other_traps, pc, w);

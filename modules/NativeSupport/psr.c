@@ -461,6 +461,8 @@ p_rewrite (void *a)
   lsys3 (0xf0002, p->lo, p->lo + 4, 0);
   return 1;
 }
+static int stub_hot (struct site *s, unsigned pc);
+static int p_stub_hot (void *a) { struct pargs *p = a; return stub_hot (&sites[p->lo], p->hi); }
 static int p_sync (void *a) { struct pargs *p = a; sync_patch (p->lo, p->hi); return 1; }
 
 /* A whole-cache synchronisation: everything (screen memory, the whole of

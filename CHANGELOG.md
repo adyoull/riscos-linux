@@ -8,6 +8,26 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### NativeSupport 0.60: ADFFS's floppy images open from the desktop (30 Dec 2026)
+
+Double-clicking a floppy image with ADFFS loaded hung the desktop. Jon
+Abbott found why: ADFFS copies its Error and Exit handlers into an RMA
+block at start-up (without OS_SynchroniseCodeAreas), and the MRS R7, CPSR
+in them had already been patched, when ADFFS loaded, into a branch to an
+MRS stub. A branch is relative to where it is, so the copy jumped to
+wherever it then pointed (ZeroPain's workspace), and the handlers, run
+when ADFFS saw the Filer start the image, went wild.
+
+- Outside the ROM, an MRS or MSR CPSR now starts as a UDF, which works
+  wherever it is copied, and becomes a branch to a stub only once it has
+  trapped 32 times from where it was patched (`stub_hot`, done from the
+  trap). The ROM's sites get stubs straight away, as before.
+- Code copied after it has become busy still copies the branch, as
+  before; code copied once at start-up, as ADFFS's is, is the usual case.
+- `*NativeSupport` shows how many sites were stubbed once busy.
+- Tried in the A72 VM (5.31-61, ADFFS 2.88): the image's Filer window
+  opens, no faults. Not yet on a Pi.
+
 ### System Info opens with a short "About this computer" window (30 Dec 2026; riscos-harddisc 1.0.0094-1)
 
 radrestoration (issue 3) found System Info's window hard going. It
