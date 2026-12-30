@@ -8,6 +8,24 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### The Argon ONE UP's battery icon is back (30 Dec 2026; riscos-kernel-pi 6.6.78-20.1)
+
+Peter Noble (ROOL forum): no battery icon on his Argon ONE UP since
+updating from 1.0.0098. His kernel log (6.6.78-v8-rol20) has no sign of
+the battery gauge's driver: riscos-kernel-pi 6.6.78-17 to -20 went out
+without `oneUpPower.ko` (Jeff Curless's driver, built out of tree for
+6.6.78-16 and not again), so Linux had no `BAT0` and RISC OS no icon.
+
+- `riscos-kernel-pi 6.6.78-20.1`: 6.6.78-20's files plus
+  `extra/oneUpPower.ko` built against the same 6.6.78-v8-rol20 tree
+  (vermagic 6.6.78-v8-rol20, aliases of:argon40,oneup-battery), and
+  `depmod`'s files remade. Nothing else changes.
+- `kernel/pi-6.6/argon-oneup/build.sh` builds it into a kernel's module
+  tree; the README says to run it after every Pi kernel build.
+- The machine still needs `dtparam=i2c_arm=on` and
+  `dtoverlay=argon-oneup-battery` in config.txt (as since 6.6.78-16).
+- Not tried on an Argon ONE UP.
+
 ### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-62, riscos-support 1.0.0114-1, riscos-harddisc 1.0.0093-1)
 
 From GitHub: radrestoration's issues 3 (About this computer) and 8

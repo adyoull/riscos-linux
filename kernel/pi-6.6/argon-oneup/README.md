@@ -21,7 +21,12 @@ to config.txt:
     dtparam=i2c_arm=on            (above the first dtoverlay= line)
     dtoverlay=argon-oneup-battery
 
-Built with, in the kernel tree:
+**After every Pi kernel build, run `build.sh KERNEL_SRC KERNEL_BUILD
+MODULES_ROOT`** (this folder), before packaging riscos-kernel-pi. The
+module is built out of tree, so a kernel rebuild doesn't make it:
+riscos-kernel-pi 6.6.78-17 to -20 went out without it and the Argon ONE
+UP's battery icon disappeared (Peter Noble on the ROOL forum, 30 Dec 2026);
+6.6.78-20.1 puts it back. By hand, in the kernel tree:
 
     make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- M=DIR modules
     scripts/dtc/dtc -@ -I dts -O dtb -o argon-oneup-battery.dtbo argon-oneup-battery.dts
