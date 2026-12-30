@@ -234,6 +234,28 @@ patch_modules (unsigned self)
     }
 }
 
+/* (0.59) Linux's HWCAP2 for 32-bit programs (/proc/self/auxv: pairs of
+   words; AT_HWCAP2 is 26): the optional crypto and CRC32 instructions, for
+   ID_ISAR5 (psr.c) */
+static unsigned
+read_hwcap2 (void)
+{
+  unsigned a[64];
+  int fd = lsys3 (SYS_open, (unsigned) "/proc/self/auxv", 0x80000, 0);
+  if (fd < 0)
+    return 0;
+  int n = lsys3 (SYS_read, fd, (unsigned) a, sizeof a);
+  lsys3 (SYS_close, fd, 0, 0);
+  for (int i = 0; i + 1 < n / 4; i += 2)
+    {
+      if (a[i] == 0)
+	break;
+      if (a[i] == 26)
+	return a[i + 1];
+    }
+  return 0;
+}
+
 static unsigned
 read_midr (void)
 {

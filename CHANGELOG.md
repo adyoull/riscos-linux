@@ -8,7 +8,7 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
-### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-61, riscos-support 1.0.0113-1, riscos-harddisc 1.0.0093-1)
+### About this computer, NativeSupport 0.58, Ctrl+Break, *WimpMode (30 Dec 2026; RISC OS 5.31-62, riscos-support 1.0.0114-1, riscos-harddisc 1.0.0093-1)
 
 From GitHub: radrestoration's issues 3 (About this computer) and 8
 (*WimpMode), David Sharp's pull requests 6, 9 and 10 (merged as his
@@ -60,6 +60,13 @@ commits, with ours after them).
     each); 20 full synchronises of a 32 MB slot: no fault with either
     (the fault needs a C module's interrupt code, which the VM didn't
     give); the desktop starts. Not tried on a Pi.
+- **NativeSupport 0.59** (Jon Abbott): MRC of ID_PFR0/1 and ID_ISAR0-5
+  gives what every ARMv8-A processor has in AArch32 state (ISAR5's crypto
+  and CRC32 from Linux's HWCAP2, read from /proc/self/auxv), the same as
+  RISC OS 5.31-62 gives the kernel for OS_PlatformFeatures 34; they read
+  0 while MIDR said Cortex-A72. In the VM: ISAR0-5 &2101110 &13112111
+  &21232042 &1112131 &11142 &11121, PFR0/1 &131 &1. (0.58 was delivered
+  in riscos-support 1.0.0113-1 but not published; 1.0.0114-1 has 0.59.)
 - **rol-fb: Ctrl+Break could hang** with a second RISC OS thread busy
   (David's PR 6): the last look at the thread left it running, so
   PTRACE_DETACH failed and Linux held back RISC OS's end until that
@@ -67,7 +74,9 @@ commits, with ours after them).
   SIGCHLD loop waits for every child and traced thread (`__WALL`). In a
   test program: the old code's end not reported 2 of 2, the new reported
   5 of 5.
-- **RISC OS 5.31-61** (issue 8): `*WimpMode` with a size not in the
+- **RISC OS 5.31-62**: OS_PlatformFeatures 34 and OS_MMUControl (Jon
+  Abbott; see riscos-5.31-source's CHANGELOG). 5.31-61 (issue 8, and
+  RISCOSonLinux issue 6's sizes and frame rates): `*WimpMode` with a size not in the
   monitor file gave "This screen mode is unsuitable for displaying the
   desktop": SocketKVM's Service_ModeExtension compared the mode selector
   as a signed number, and *WimpMode's is on the SVC stack, above

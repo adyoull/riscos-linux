@@ -158,6 +158,7 @@ static struct
   int psr_ok, lur_ok, abtdump_ok, daaddr_ok;		/* the ROM's routines are where expected */
   struct ksigaction old_ill, old_segv, old_bus;
   unsigned midr;
+  unsigned isar5;		/* (0.59) ID_ISAR5 from HWCAP2 */
   unsigned last_dfar, last_dfsr;
   unsigned last_ifar, last_ifsr;	/* (0.50) only what was written to them */
   unsigned sctlr;

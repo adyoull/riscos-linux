@@ -223,6 +223,22 @@ emulate_priv (unsigned *R, unsigned insn)
 	    v = 0x8444c004u;				/* CTR (Cortex-A72's) */
 	  else if (crn == 0 && crm == 0 && op1 == 0 && op2 == 5)
 	    v = 0x80000000u;				/* MPIDR: CPU 0 */
+	  /* (0.59) the ID registers as every ARMv8-A processor has them in
+	     AArch32 state (a Cortex-A72's), as the HAL gives the kernel for
+	     OS_PlatformFeatures 34 (RISC OS 5.31-62): ID_PFR0/1 (no Security
+	     or Virtualization extensions: RISC OS is in Linux's user mode),
+	     ID_ISAR0-5 (ISAR5's crypto and CRC32 from Linux's HWCAP2); the
+	     others in c0 read as 0, as before (Jon Abbott: MIDR said
+	     Cortex-A72 while these said nothing) */
+	  else if (crn == 0 && crm == 1 && op1 == 0 && op2 <= 1)
+	    v = op2 ? 0x00000001u : 0x00000131u;	/* ID_PFR1, ID_PFR0 */
+	  else if (crn == 0 && crm == 2 && op1 == 0 && op2 <= 5)
+	    {
+	      static const unsigned isar[5] = {
+		0x02101110u, 0x13112111u, 0x21232042u, 0x01112131u, 0x00011142u
+	      };
+	      v = op2 == 5 ? ns.isar5 : isar[op2];
+	    }
 	  else if (crn == 6 && crm == 0 && op1 == 0 && op2 == 0)
 	    v = ns.last_dfar;				/* DFAR */
 	  else if (crn == 5 && crm == 0 && op1 == 0 && op2 == 0)

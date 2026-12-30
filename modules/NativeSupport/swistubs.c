@@ -293,6 +293,15 @@ mod_init (const char *tail, int instance, void *pw)
   if (!ns.psr_ok)
     return ERR (bad_rom);
   ns.midr = read_midr ();
+  {
+    unsigned h = read_hwcap2 (), v = 1;	/* SEVL */
+    if (h & 2) v |= 2 << 4;		/* PMULL (and AES) */
+    else if (h & 1) v |= 1 << 4;	/* AES */
+    if (h & 4) v |= 1 << 8;		/* SHA1 */
+    if (h & 8) v |= 1 << 12;		/* SHA2 */
+    if (h & 16) v |= 1 << 16;		/* CRC32 */
+    ns.isar5 = v;
+  }
   read_pi_model ();
   {
     char val[16] = "";
