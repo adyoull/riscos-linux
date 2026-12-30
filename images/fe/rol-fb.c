@@ -2688,9 +2688,20 @@ sample_thread (int tid)
       fprintf (stderr, "rol-fb:     (can't look: %s)\n", strerror (errno));
       return;
     }
+  /* (each look but the first sets it going again first, so that it is
+     stopped after the last one: PTRACE_DETACH lets go only of a stopped
+     thread. One left traced would hold back the news that RISC OS has
+     gone until it was waited for too: the SIGCHLD loop below waits for
+     every child and traced thread with __WALL, so that can't hang) */
   for (int i = 0; i < 12; i++)
     {
       int st;
+      if (i)
+	{
+	  ptrace (PTRACE_CONT, tid, 0, 0);
+	  struct timespec t = { 0, 40000000 };
+	  nanosleep (&t, 0);
+	}
       if (ptrace (PTRACE_INTERRUPT, tid, 0, 0) != 0
 	  || waitpid (tid, &st, __WALL) != tid)
 	break;
@@ -2706,14 +2717,6 @@ sample_thread (int tid)
 		   " r0 %08x r1 %08x r2 %08x r3 %08x [%08x %08x]\n",
 		   r[15], r[14], r[13], r[16], r[0], r[1], r[2], r[3], code[0], code[1]);
 	}
-      /* (it has to be stopped for PTRACE_DETACH. A running thread stays
-	 traced, and then the kernel doesn't say that RISC OS has gone until
-	 that thread is waited for too, so the last look leaves it stopped) */
-      if (i == 11)
-	break;
-      ptrace (PTRACE_CONT, tid, 0, 0);
-      struct timespec t = { 0, 40000000 };
-      nanosleep (&t, 0);
     }
   ptrace (PTRACE_DETACH, tid, 0, 0);
 }
@@ -3719,12 +3722,18 @@ main (int argc, char **argv)
 	    {
 	      if (si.ssi_signo == SIGCHLD)
 		{
+		  /* every child and traced thread that has news (SIGCHLDs
+		     run together; a thread Ctrl+Break looked at and that is
+		     still traced must be waited for before RISC OS's own
+		     end is reported) */
 		  int ws;
-		  if (waitpid (pid, &ws, WNOHANG) == pid)
-		    {
-		      status = WIFEXITED (ws) ? WEXITSTATUS (ws) : 128 + WTERMSIG (ws);
-		      done = 1;
-		    }
+		  pid_t w;
+		  while ((w = waitpid (-1, &ws, WNOHANG | __WALL)) > 0)
+		    if (w == pid && (WIFEXITED (ws) || WIFSIGNALED (ws)))
+		      {
+			status = WIFEXITED (ws) ? WEXITSTATUS (ws) : 128 + WTERMSIG (ws);
+			done = 1;
+		      }
 		}
 	      else
 		{
