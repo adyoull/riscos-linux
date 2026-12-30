@@ -30,7 +30,10 @@ commits, with ours after them).
   uptime=, display= (each connected DRM output and its first mode),
   sound= (/proc/asound/cards). The icon is the owner's artwork
   (`harddisc/extras/ROLAbout-icon`, made into sprites with Strada's sprite
-  tool; 1.0.0092-1 had a stand-in).
+  tool; 1.0.0092-1 had a stand-in). Configure's **Linux network**
+  plug-in has the owner's new icon too (`harddisc/extras/LinuxNet-icon`:
+  a network socket with Wi-Fi waves and a cog; it was InetSetup's with an
+  orange badge). Updates' icon is the one 1.0.0091-1 brought.
 - **NativeSupport 0.58** (David's PRs 9 and 10, then ours):
   - Changing processor mode (MSR CPSR_c, MSR CPSR_fsxc, CPS) no longer
     writes the six words below r13: in SYS mode r13 is the program's own,

@@ -1,0 +1,12 @@
+LinuxNet-icon: the icon of Configure's Linux network plug-in
+(harddisc/extras/!LinuxNet).
+
+linuxnet-icon.png came from the owner (Andrew Youll, 30 Dec 2026), as
+supplied: a network socket with Wi-Fi waves and a cog. Its background is
+transparent. (The plug-in's earlier sprites were InetSetup's with an orange
+badge.)
+
+  python3 -I harddisc/extras/LinuxNet-icon/mksprites.py harddisc/extras
+
+mksprites.py is ROLUpdate-icon's (Strada's sprite tool, BSD-2-Clause) with
+the picture and sprite names changed.
