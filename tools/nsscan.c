@@ -44,9 +44,13 @@
 typedef struct { unsigned r[10]; } regs;
 static struct
 {
-  unsigned full, stubbed, cond_nopped, lur_stubbed;
-  int lur_ok;
+  unsigned full, stubbed, cond_nopped, lur_stubbed, msr_stubbed;
+  int lur_ok, psr_ok;
 } ns;
+/* the port's SetCPSR routines (native.c); psr_ok is 0 here, so the MSR
+   stubs aren't made: the scanner's cases are about what is patched */
+#define SETCPSR_FS_UNSTACK	0x208007fcu
+#define SETCPSR_C_UNSTACK	0x20800800u
 static int show_left;
 static void
 dbg (const char *what, unsigned a, unsigned b, unsigned c)

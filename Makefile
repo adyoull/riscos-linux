@@ -53,7 +53,7 @@ out/bin/nsscan: tools/nsscan.c modules/NativeSupport/sites.c modules/NativeSuppo
 	mkdir -p out/bin
 	arm-linux-gnueabihf-gcc -O2 -marm -static -Wall -Wno-unused -o $@ $<
 nsscan-check: out/bin/nsscan
-	qemu-arm out/bin/nsscan -t tests/nsscan-cases.txt
+	qemu-arm$(shell command -v qemu-arm >/dev/null || echo -static) out/bin/nsscan -t tests/nsscan-cases.txt
 .PHONY: nsscan-check
 
 # The Linux-side helpers (images/fe/*.c), static, for the image's architecture:

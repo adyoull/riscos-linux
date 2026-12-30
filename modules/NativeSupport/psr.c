@@ -73,7 +73,9 @@ emulate_psr (unsigned *R, unsigned insn)
 	 these: the handler has their signals blocked.) */
       unsigned *ob = (unsigned *) (vcpu + bank (vmode));
       unsigned *nb = (unsigned *) (vcpu + bank (m));
-      if ((m & 0x80) || !*(volatile uint8_t *) (vcpu + VCPU_IRQ_PENDING))
+      /* (as the port's routine decides: an interrupt waiting whose bit,
+	 I or F, the new mode clears) */
+      if (!(*(volatile uint8_t *) (vcpu + VCPU_IRQ_PENDING) & ~m & 0xc0))
 	{
 	  if (ob != nb)
 	    {
