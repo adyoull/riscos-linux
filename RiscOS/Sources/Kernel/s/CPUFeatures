@@ -264,7 +264,11 @@ CalcCPUFeatures ROUT
         SetFeature Unaligned_loads
         SetFeature CP15_IFSR
         ; Look at the cache type register to work out whether this is ARMv6 or ARMv7+
+      [ Linux
+        MOV     r5, #1<<31              ; (Linux: every host is ARMv8-A, so v7+'s format)
+      |
         MRC     p15, 0, r5, c0, c0, 1   ; Cache type register
+      ]
         TST     r5, #1<<31              ; EQ = ARMv6, NE = ARMv7+
         SetFeatureEQ Rotated_loads
         SetFeatureNE CP15_AIFSR
@@ -275,21 +279,40 @@ CalcCPUFeatures ROUT
       |
         SetFeatureNE CP15_IFAR          ; v7+ has it
         CMPEQ   r4, #ARMvF              ; v6 with feature registers?
+      [ Linux
+        LDREQ   r5, =__HAL_cpuid
+        LDREQ   r5, [r5, #7*4]          ; ID_PFR0, from the HAL
+      |
         MRCEQ   p15, 0, r5, c0, c1, 0   ; ID_PFR0
+      ]
         ANDEQ   r5, r5, #15<<4          ; State1
         CMPEQ   r5, #3<<4
         SetFeatureEQ CP15_IFAR          ; Thumb-2 implemented, i.e. v6T2
       ]
         ; Guess whether WFE does something useful by whether we're a multicore chip
+      [ Linux
+        LDR     r5, =__HAL_cpuid
+        LDREQ   r6, [r5, #0]            ; MIDR, from the HAL
+        LDR     r5, [r5, #9*4]          ; MPIDR, from the HAL
+      |
         MRC     p15, 0, r5, c0, c0, 5   ; MPIDR
+      ]
+      [ Linux
+      |
         MRCEQ   p15, 0, r6, c0, c0, 0   ; ARMv6: Register is optional, so compare value against MIDR to see if it's implemented. There's no multiprocessing extensions flag so assume the check against MIDR will be good enough.
+      ]
         BICNE   r6, r5, #1<<31          ; ARMv7+: Register is mandatory, but useful WFE still not guaranteed. So check if multiprocessing extensions implemented (bit 31 set).
         TEQ     r5, r6
         SetFeatureNE WFE
         ; Detect instructions introduced by virtualisation extensions
         CMP     r4, #ARMvF
         MOVNE   r5, #0
+      [ Linux
+        LDREQ   r5, =__HAL_cpuid
+        LDREQ   r5, [r5, #8*4]          ; ID_PFR1, from the HAL
+      |
         MRCEQ   p15, 0, r5, c0, c1, 1   ; ID_PFR1
+      ]
         TST     r5, #15<<12             ; ARMv7
         SetFeatureNE HVC
         TSTEQ   r5, #15<<24             ; ARMv8
@@ -301,6 +324,26 @@ ReadCPUFeatures ROUT
         ; Out:
         ; CPUFeatures populated
         Entry   "r0-r2"
+      [ Linux
+        ; (5.31-62) RISC OS on Linux runs in Linux's user mode, where the ID
+        ; registers can't be read with MRC: the HAL has the processor's MIDR
+        ; and an ARMv8-A AArch32 set of ID_ISAR0-5 (c.Main, read_cpuid),
+        ; which give the flags as natively (OS_PlatformFeatures 34 gave
+        ; every flag 0 with every flag marked known). Asked for by Jon
+        ; Abbott (ADFFS).
+        LDR     r0, =__HAL_cpuid + 4
+        MOV     r1, #6
+        MOV     r2, #ARMvF
+        BL      CalcCPUFeatures
+        ; and the control register's soft copy, for OS_MMUControl 0 (s.Linux;
+        ; natively UND mode's r13 holds it and s.HAL stores it, with
+        ; PagedMemory only): a typical ARMv7 value, the MMU, caches and
+        ; branch prediction on, as Linux has them
+        LDR     r0, =ZeroPage
+        LDR     r1, =&00C5187D
+        STR     r1, [r0, #MMUControlSoftCopy]
+        EXIT
+      ]
       [ InKernel
         LDR     r2, =ZeroPage
         LDRB    r2, [r2, #ProcessorArch]

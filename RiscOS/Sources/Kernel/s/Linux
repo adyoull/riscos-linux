@@ -24,6 +24,7 @@
         IMPORT  __HAL_hwcap
         IMPORT  __HAL_rampages
         IMPORT  __HAL_cacheinfo
+        IMPORT  __HAL_cpuid
         IMPORT  do_PMP_PhysOp
         IMPORT  do_PMP_LogOp
         IMPORT  do_PMP_Resize
@@ -45,7 +46,6 @@
 ReadMemMapEntries_Code  *       NoSuchSWI
 SetMemMapEntries_Code   *       NoSuchSWI
 FindMemMapEntries_Code  *       NoSuchSWI
-MMUControlSWI           *       NoSuchSWI
 
 ; More stubs
 RISCOS_AccessPhysicalAddress
@@ -340,6 +340,15 @@ ARM_Analyse
         ADR     a1, PPLAccess
         STR     a1, [a2, #MMU_PPLAccess]
 
+        ; (5.31-62) The CPU feature flags (OS_PlatformFeatures 34) and the
+        ; control register's soft copy (OS_MMUControl 0): natively s.HAL
+        ; calls ReadCPUFeatures, but only with PagedMemory, so on Linux they
+        ; stayed 0 (every flag "known" and clear). ProcessorFlags is set
+        ; above; ReadCPUFeatures corrupts only lr here.
+        MOV     ip, lr
+        BL      ReadCPUFeatures
+        MOV     lr, ip
+
         ; Point HAL towards to processor the vectors
         MOV     ip, lr
         ADD     a3, a2, #ProcVec_UndInst
@@ -358,6 +367,113 @@ PPLAccess            ; EL1EL0
         GenPPLAccess 2_110110
         DCD     -1
 
+
+;**************************************************************************
+;
+; (5.31-62) SWI OS_MMUControl, as s.ExtraSWIs's (which needs PagedMemory),
+; for RISC OS on Linux, where Linux owns the MMU and the caches. Jon Abbott
+; (ADFFS, on RoWin) asked for reason 2's cache routines: it was NoSuchSWI.
+;   0  modify control register: r1 EOR mask, r2 AND mask; out r1 old, r2
+;      new. Only a soft copy changes (MMUControlSoftCopy, a typical ARMv7
+;      value with the MMU, caches and branch prediction on, set by
+;      s.CPUFeatures's ReadCPUFeatures, called from ARM_Analyse): Linux keeps the caches on and the MMU is its own.
+;   1  flush: bit 31 caches (and write buffer), bit 30 TLBs, bit 28 write
+;      buffer; through the ARMops, as natively (TLB_InvalidateAll is a no-op
+;      here, Linux keeping its TLBs).
+;   2  read ARMop: r0 bits 8-15 the index (ARMop_*); out r0 the routine.
+;      The MMU_Changing* slots, which are UND_Op here so that the kernel
+;      never calls them by mistake, give do_IMB_Full instead: a caller
+;      that thinks it changed page tables gets the cache work it expects.
+MMUControlSWI   Entry
+        BL      MMUControlSub
+        PullEnv
+        ORRVS   lr, lr, #V_bit
+        ExitSWIHandler
+
+MMUControlSub
+        Push    lr
+        AND     lr, r0, #&FF
+        CMP     lr, #MMUCReason_Unknown
+        ADDCC   pc, pc, lr, LSL #2
+        B       MMUControl_Unknown
+        B       MMUControl_ModifyControl
+        B       MMUControl_Flush
+        B       MMUControl_GetARMop
+
+MMUControl_Unknown
+        ADRL    r0, ErrorBlock_HeapBadReason
+ [ International
+        BL      TranslateError
+ |
+        SETV
+ ]
+        Pull    "pc"
+
+MMUControl_ModifyControl
+        Push    "r3"
+        LDR     r3, =ZeroPage
+        LDR     lr, [r3, #MMUControlSoftCopy]
+        AND     r2, r2, lr
+        EOR     r2, r2, r1
+        MOV     r1, lr
+        STR     r2, [r3, #MMUControlSoftCopy]
+        Pull    "r3, pc"
+
+MMUControl_Flush
+        MOVS    r10, r0
+        LDR     r12, =ZeroPage
+        ARMop   Cache_CleanInvalidateAll,MI,,r12
+        TST     r10, #&40000000
+        ARMop   TLB_InvalidateAll,NE,,r12
+        TST     r10, #&10000000
+        ARMop   DSB_ReadWrite,NE,,r12
+        ADDS    r0, r10, #0
+        Pull    "pc"
+
+MMUControl_GetARMop
+        AND     r0, r0, #&FF00
+        CMP     r0, #(ARMopPtrTable_End-ARMopPtrTable):SHL:6
+        BHS     MMUControl_Unknown
+        ADR     lr, ARMopPtrTable
+        LDR     r0, [lr, r0, LSR #6]
+        LDR     r0, [r0]
+        ADR     lr, UND_Op
+        TEQ     r0, lr
+        ADREQ   r0, do_IMB_Full
+        Pull    "pc"
+
+        MACRO
+        ARMopPtr $op
+        ASSERT  . - ARMopPtrTable = ARMop_$op * 4
+        DCD     ZeroPage + Proc_$op
+        MEND
+
+; ARMops exposed by OS_MMUControl 2 (as s.ARMops's table)
+ARMopPtrTable
+        ARMopPtr Cache_CleanInvalidateAll
+        ARMopPtr Cache_CleanAll
+        ARMopPtr Cache_InvalidateAll
+        ARMopPtr Cache_RangeThreshold
+        ARMopPtr TLB_InvalidateAll
+        ARMopPtr TLB_InvalidateEntry
+        ARMopPtr DSB_ReadWrite
+        ARMopPtr IMB_Full
+        ARMopPtr IMB_Range
+        ARMopPtr IMB_List
+        ARMopPtr MMU_Changing
+        ARMopPtr MMU_ChangingEntry
+        ARMopPtr MMU_ChangingUncached
+        ARMopPtr MMU_ChangingUncachedEntry
+        ARMopPtr MMU_ChangingEntries
+        ARMopPtr MMU_ChangingUncachedEntries
+        ARMopPtr DSB_Write
+        ARMopPtr DSB_Read
+        ARMopPtr DMB_ReadWrite
+        ARMopPtr DMB_Write
+        ARMopPtr DMB_Read
+        ARMopPtr Cache_CleanInvalidateRange
+ARMopPtrTable_End
+        ASSERT ARMopPtrTable_End - ARMopPtrTable = ARMop_Max*4
 
 AMBControl_Init
         Push    "lr"

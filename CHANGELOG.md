@@ -6,6 +6,39 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-62 (built 30 Dec 2026)
+
+5.31-61 plus two from Jon Abbott (ADFFS, trying RoWin; RISC OS on Linux
+had the same gaps):
+
+- **OS_PlatformFeatures 34 gives the CPU's features** (`Kernel/s/CPUFeatures`,
+  `Kernel/s/Linux` ARM_Analyse, HAL `c/Main` read_cpuid, `HALSyms`). Every
+  flag was 0 with every flag marked known: natively `s.HAL` calls
+  ReadCPUFeatures only with PagedMemory, and RISC OS on Linux can't read
+  the ID registers with MRC anyway. ARM_Analyse now calls it, and on Linux
+  it takes the ID registers from the HAL (`__HAL_cpuid`): the MIDR from
+  Linux's sysfs (a Cortex-A72's if there's none), ID_ISAR0-5 and ID_PFR0/1
+  as every ARMv8-A processor has them in AArch32 state, with ISAR5's
+  crypto and CRC32 from Linux's HWCAP2, and no Security or Virtualization
+  extensions (RISC OS is in Linux's user mode: no HVC, SMC or banked
+  MRS/MSR). CTR and MPIDR as ARMv7+'s with multiprocessing extensions.
+  In the A72 VM: flags F3BF59FF FBDE7FFF 1; clear: ERET_MSR_MRS_banked,
+  HVC, LDM_STM_continuable/restartable, the ARMv4-6 restrictions, SWP,
+  TEQP, Rotated_loads.
+- **OS_MMUControl** (`Kernel/s/Linux`; it was NoSuchSWI): reason 2 gives
+  the ARMop routines (the MMU_Changing* ones, UND_Op here so the kernel
+  can't call them by mistake, give the full IMB instead), reason 1
+  flushes through the ARMops, reason 0 changes only a soft copy (a typical
+  ARMv7 control register value, &00C5187D: Linux owns the MMU and keeps
+  the caches on). In the VM: indices 0-21 give routines, 22 "Bad reason
+  code"; reason 0 reads &C5187D; reason 1 flushes.
+- Also checked with this ROM (RISCOSonLinux issue 6, David Sharp): sizes
+  not in the monitor file (X1000 Y900, X996 Y908, X1512 Y945) and frame
+  rates other than 60 Hz (F72, F70, F75, and a selector of 72 Hz in
+  application space) are all made: 5.31-61's SocketKVM fix covers them.
+
+ROM sha256 f68745fffd98a200...
+
 ## 5.31-61 (built 30 Dec 2026)
 
 5.31-60 plus the change below, from radrestoration's report (GitHub
