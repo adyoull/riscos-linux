@@ -7,18 +7,21 @@ REM RISC OS can't see for itself to IXFS:$.riscos.about every 10 seconds
 REM (riscos-support 1.0.0113-1 or later); the window follows it while it
 REM is open. "Save as text" puts it all in a text file and opens it, for
 REM a bug report or a forum post. (GitHub issue 3, from radrestoration.)
+REM 1.02: an About window first, plainer (radrestoration: "more human"):
+REM the picture, RISC OS's version as a headline, the computer, processor,
+REM memory and screen; More info... opens the detailed window.
 REM Copyright (c) 2026 Andrew Youll. MIT licence.
 ON ERROR ERROR EXT 0,REPORT$+" (line "+STR$ERL+")"
 DIM blk% 4096, ind% 8192, tbuf% 4096, tname% 16
 NROWS%=12 : FIELD0%=7 : BUTTONS%=30
 DIM val$(NROWS%-1), lab$(NROWS%-1)
-task%=0 : win%=0 : quit%=FALSE : about$="IXFS:$.riscos.about"
+task%=0 : win%=0 : abw%=0 : font%=0 : quit%=FALSE : about$="IXFS:$.riscos.about"
 title$="About this computer"
 DIM msgs% 8 : msgs%!0=&502 : msgs%!4=0
 SYS "Wimp_Initialise",380,&4B534154,title$,msgs% TO ,task%
 PROCtemplates
 PROCfill
-PROCopen
+PROCopen(abw%,TRUE)
 ON ERROR PROCerror
 REPEAT
   SYS "OS_ReadMonotonicTime" TO now%
@@ -26,7 +29,8 @@ REPEAT
   CASE reason% OF
     WHEN 0 : PROCfill
     WHEN 2 : SYS "Wimp_OpenWindow",,blk%
-    WHEN 3 : IF blk%!0=win% THEN quit%=TRUE
+    WHEN 3
+      IF blk%!0=abw% THEN quit%=TRUE ELSE SYS "Wimp_CloseWindow",,blk%
     WHEN 6 : PROCclick(blk%!12,blk%!16,blk%!8)
     WHEN 8 : PROCkey(blk%!24)
     WHEN 17,18
@@ -36,6 +40,7 @@ REPEAT
       ENDCASE
   ENDCASE
 UNTIL quit%
+IF font% THEN SYS "Font_LoseFont",font%
 SYS "Wimp_CloseDown",task%,&4B534154
 END
 
@@ -49,19 +54,41 @@ ENDPROC
 DEF PROCtemplates
 LOCAL indp%,i%
 indp%=ind%
-$tname%="main"
 SYS "Wimp_OpenTemplate",,"<ROLAbout$Dir>.Templates"
+$tname%="main"
 SYS "Wimp_LoadTemplate",,tbuf%,indp%,ind%+8192,-1,tname%,0 TO ,,indp%
 SYS "Wimp_CreateWindow",,tbuf% TO win%
+$tname%="about"
+SYS "Wimp_LoadTemplate",,tbuf%,indp%,ind%+8192,-1,tname%,0 TO ,,indp%
+SYS "Wimp_CreateWindow",,tbuf% TO abw%
 SYS "Wimp_CloseTemplate"
+PROCheadline
 REM the rows' labels, for the saved text
 FOR i%=0 TO NROWS%-1 : lab$(i%)=FNicon_text(FIELD0%-1+2*i%) : NEXT
 ENDPROC
 
-DEF PROCopen
+REM the About window's headline in Homerton.Bold, 24 point, anti-aliased:
+REM made again as an outline-font icon (a template's icon can't name a font
+REM handle); the desktop font if there's no Homerton
+DEF PROCheadline
+LOCAL b%,e%,fl%,v%
+b%=blk%+1024
+b%!0=abw% : b%!4=1 : SYS "Wimp_GetIconState",,b%
+SYS "XFont_FindFont",,"Homerton.Bold",24*16,24*16,0,0 TO font%;fl%
+IF fl% AND 1 THEN font%=0 : ENDPROC
+v%=b%+200 : $v%="F17"
+REM Wimp_CreateIcon block: window, box, flags, data
+blk%!0=abw% : blk%!4=b%!8 : blk%!8=b%!12 : blk%!12=b%!16 : blk%!16=b%!20
+blk%!20=(b%!24 AND &00FFFFBF) OR &40 OR (font%<<24)
+blk%!24=b%!28 : blk%!28=v% : blk%!32=b%!36
+SYS "Wimp_DeleteIcon",,b%
+SYS "Wimp_CreateIcon",,blk%
+ENDPROC
+
+DEF PROCopen(w0%,centre%)
 LOCAL b%,sw%,sh%,x%,y%,a$,i%,w%,h%,ex%,ey%
 b%=blk%
-!b%=win% : SYS "Wimp_GetWindowState",,b%
+!b%=w0% : SYS "Wimp_GetWindowState",,b%
 w%=b%!12-b%!4 : h%=b%!16-b%!8
 SYS "OS_ReadModeVariable",-1,11 TO ,,sw%
 SYS "OS_ReadModeVariable",-1,12 TO ,,sh%
@@ -69,16 +96,22 @@ SYS "OS_ReadModeVariable",-1,4 TO ,,ex%
 SYS "OS_ReadModeVariable",-1,5 TO ,,ey%
 sw%=(sw%+1)<<ex% : sh%=(sh%+1)<<ey%
 x%=(sw%-w%)DIV2 : y%=(sh%+h%)DIV2
-REM Configure starts plug-ins with "-openat x y"
-SYS "OS_GetEnv" TO a$
-i%=INSTR(a$,"-openat ")
-IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
+REM Configure starts plug-ins with "-openat x y" (the first window only;
+REM More info... opens the details a little down and right of it)
+IF centre% THEN
+  SYS "OS_GetEnv" TO a$
+  i%=INSTR(a$,"-openat ")
+  IF i% THEN a$=MID$(a$,i%+8) : x%=VAL(a$) : a$=MID$(a$,INSTR(a$," ")+1) : y%=VAL(a$)
+ELSE
+  blk%!1000=abw% : SYS "Wimp_GetWindowState",,blk%+1000
+  x%=blk%!1004+48 : y%=blk%!1016-48
+ENDIF
 IF y%>sh%-40 THEN y%=sh%-40
 IF y%-h%<0 THEN y%=h%
-b%!0=win% : b%!4=x% : b%!8=y%-h% : b%!12=x%+w% : b%!16=y%
+b%!0=w0% : b%!4=x% : b%!8=y%-h% : b%!12=x%+w% : b%!16=y%
 b%!20=0 : b%!24=0 : b%!28=-1
 SYS "Wimp_OpenWindow",,b%
-SYS "Wimp_SetCaretPosition",win%,-1,0,0,1<<25,0
+SYS "Wimp_SetCaretPosition",w0%,-1,0,0,1<<25,0
 ENDPROC
 
 REM --- what goes in the fields ---------------------------------------------
@@ -150,6 +183,18 @@ ELSE
   val$(7)=disp$ : val$(8)=snd$
 ENDIF
 FOR i%=0 TO NROWS%-1 : PROCset(FIELD0%+2*i%,val$(i%)) : NEXT
+REM the About window: "RISC OS 5.31" and "on Linux, build 62 (30 Dec 2026)"
+REM from *FX 0's "RISC OS 5.31-62 (30 Dec 2026)"
+v$=val$(0) : a%=INSTR(v$,"-") : b%=INSTR(v$," (")
+IF a% AND b%>a% THEN
+  PROCsetw(abw%,1,LEFT$(v$,a%-1))
+  PROCsetw(abw%,2,"on Linux, build "+MID$(v$,a%+1,b%-a%-1)+" "+MID$(v$,b%+1))
+ELSE
+  PROCsetw(abw%,1,v$) : PROCsetw(abw%,2,"on Linux")
+ENDIF
+v$=val$(5) : a%=INSTR(v$," (") : IF a% THEN v$=LEFT$(v$,a%-1)
+PROCsetw(abw%,4,val$(4)) : PROCsetw(abw%,6,v$)
+PROCsetw(abw%,8,val$(1)) : PROCsetw(abw%,10,val$(3))
 ENDPROC
 
 REM megabytes as "512 MB" or "2.60 GB" (two places, in whole numbers:
@@ -181,10 +226,17 @@ SYS "Wimp_GetIconState",,blk%
 =FNstr0(blk%!28)
 
 REM a field's text (indirected, 160 bytes), cut to fit, redrawn
-DEF PROCset(i%,t$)
-blk%!0=win% : blk%!4=i%
+DEF PROCset(i%,t$) PROCsetw(win%,i%,t$) : ENDPROC
+DEF PROCsetw(w%,i%,t$)
+LOCAL n%
+blk%!0=w% : blk%!4=i%
 SYS "Wimp_GetIconState",,blk%
-IF FNstr0(blk%!28)=LEFT$(t$,159) THEN ENDPROC
+n%=blk%!36-1 : IF n%>159 THEN n%=159
+IF FNstr0(blk%!28)=LEFT$(t$,n%) THEN ENDPROC
+$(blk%!28)=LEFT$(t$,n%)
+blk%!0=w% : blk%!4=i% : blk%!8=0 : blk%!12=0
+SYS "Wimp_SetIconState",,blk%
+ENDPROC
 $(blk%!28)=LEFT$(t$,159)
 blk%!0=win% : blk%!4=i% : blk%!8=0 : blk%!12=0
 SYS "Wimp_SetIconState",,blk%
@@ -193,17 +245,26 @@ ENDPROC
 REM --- clicks, keys, help --------------------------------------------------
 
 DEF PROCclick(w%,i%,b%)
+IF w%=abw% THEN
+  CASE i% OF
+    WHEN 11 : PROCopen(win%,FALSE)
+    WHEN 12 : PROCsave
+    WHEN 13 : IF b%<>1 THEN quit%=TRUE
+  ENDCASE
+  ENDPROC
+ENDIF
 IF w%<>win% THEN ENDPROC
 CASE i% OF
   WHEN BUTTONS% : PROCsave
   WHEN BUTTONS%+1 : PROCfill
-  WHEN BUTTONS%+2 : IF b%<>1 THEN quit%=TRUE
+  WHEN BUTTONS%+2 : IF b%<>1 THEN blk%!0=win% : SYS "Wimp_CloseWindow",,blk%
 ENDCASE
 ENDPROC
 
 DEF PROCkey(k%)
 CASE k% OF
-  WHEN 13,27 : quit%=TRUE
+  WHEN 13,27
+    IF blk%!0=abw% THEN quit%=TRUE ELSE blk%!0=win% : SYS "Wimp_CloseWindow",,blk%
   OTHERWISE : SYS "Wimp_ProcessKey",k%
 ENDCASE
 ENDPROC
@@ -229,6 +290,16 @@ ENDPROC
 DEF PROChelp
 LOCAL w%,i%,h$
 w%=blk%!32 : i%=blk%!36
+IF w%=abw% THEN
+  CASE i% OF
+    WHEN 11 : h$="Click to see more: NativeSupport, Linux's memory, the displays and sound cards, the distribution and kernel."
+    WHEN 12 : h$="Click to put all of this in a text file and open it, to copy into a bug report or a forum post."
+    WHEN 13 : h$="Click to close this window."
+    OTHERWISE : h$="This window shows which RISC OS this is and the computer it's running on."
+  ENDCASE
+  PROChelpsend(h$)
+  ENDPROC
+ENDIF
 IF w%<>win% THEN ENDPROC
 CASE i% OF
   WHEN BUTTONS% : h$="Click to put all of this in a text file and open it, to copy into a bug report or a forum post."
@@ -236,6 +307,9 @@ CASE i% OF
   WHEN BUTTONS%+2 : h$="Click to close this window."
   OTHERWISE : h$="This window shows RISC OS's version and memory, and what Linux says of the computer it runs on: its processor, memory, display, sound and kernel."
 ENDCASE
+PROChelpsend(h$)
+ENDPROC
+DEF PROChelpsend(h$)
 h$=LEFT$(h$,230)
 blk%!12=blk%!8 : blk%!16=&503
 $(blk%+20)=h$ : blk%?(20+LEN(h$))=0

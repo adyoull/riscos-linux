@@ -8,6 +8,23 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### System Info opens with a short "About this computer" window (30 Dec 2026; riscos-harddisc 1.0.0094-1)
+
+radrestoration (issue 3) found System Info's window hard going. It
+now opens on a short "About this computer" window. This has the big icon,
+"RISC OS 5.31" in Homerton Bold, "on Linux, build 62 (30 Dec 2026)", then
+Computer, Processor, Memory (RISC OS's) and Screen, and More info…,
+Save as text and Close. More info… opens the full window as before, now
+called "More about this computer". Closing the short window quits.
+
+- `ROLAbout-icon/mksprites.py` (Strada's sprite tool) also makes the big
+  icon, `rolabout_big` (96 pixels at 90 dpi, 192 at 180), in `Hero`,
+  `Hero11` and `Hero22`. `!Run` loads it with IconSprites.
+- `ROLAbout-icon/mktemplates.py` makes the new `about` window.
+- The headline icon's font is set at run time (Font_FindFont, lost on
+  exit). Messages version 1.02.
+- Tried in the A72 VM on 5.31-62. Not yet on a Pi.
+
 ### The Argon ONE UP's battery icon is back (30 Dec 2026; riscos-kernel-pi 6.6.78-20.1)
 
 Peter Noble (ROOL forum): no battery icon on his Argon ONE UP since

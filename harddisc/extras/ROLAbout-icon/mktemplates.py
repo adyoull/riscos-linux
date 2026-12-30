@@ -3,7 +3,8 @@
 
   mktemplates.py OUT      writes OUT (the plug-in's Templates,fec)
 
-One window, "About this computer": three groups of rows (a label on the
+Two windows. "about" (1.02, shown first): the picture, RISC OS's version,
+four plain rows and More info.... "main" ("More about this computer"): three groups of rows (a label on the
 left, the value in a sunken display field), then three buttons. The
 program fills the fields. Icon numbers:
   0-5  each group's box (R4, no text) and its title over the box's top
@@ -73,7 +74,35 @@ buttons = [((W - 24 - 3 * 232 - 32, by - 52, W - 24 - 2 * 232 - 32, by), B, 'Sav
 H = -(by - 76)
 main = window((200, 200, 200 + W, 200 + H), 0x87000012, (0, -H, W, 0),
               'About this computer', 0, icons_groups + icons_rows + buttons)
-names = [('main', main)]
+# (1.02) the About window, shown first (radrestoration: "more human"): the
+# picture, RISC OS's version as a headline (Homerton.Bold, set by the
+# program), a line under it, four plain rows, then More info... (the window
+# above, now titled "More about this computer"), Save as text and Close.
+#   0 picture  1 headline  2 line under it
+#   3-10 the rows: label, value (4 + 2 * row is the value)
+#   11 More info...  12 Save as text  13 Close
+AW = 1120
+TEXT = 0x17000011           # text, vertically centred
+TEXTR = 0x17000211          # right-aligned
+SPRITE = 0x1700011B         # text and sprite, centred: the sprite from S, no text
+about_icons = [((40, -260, 232, -60), SPRITE, '', 'Srolabout_big', 0),
+               ((272, -120, AW - 40, -56), TEXT, 'RISC OS', '', 80),
+               ((272, -168, AW - 40, -124), TEXT, '', '', 120)]
+ay = -212
+for r in ['Computer', 'Processor', 'Memory', 'Screen']:
+    about_icons.append(((272, ay - 44, 452, ay), TEXTR, r, '', 0))
+    about_icons.append(((480, ay - 44, AW - 40, ay), TEXT, '', '', 160))
+    ay -= 50
+aby = ay - 24
+about_icons += [((AW - 24 - 3 * 232 - 32, aby - 52, AW - 24 - 2 * 232 - 32, aby), B, 'More info...', 'R5,3', 0),
+                ((AW - 24 - 2 * 232 - 16, aby - 52, AW - 24 - 232 - 16, aby), B, 'Save as text', 'R5,3', 0),
+                ((AW - 24 - 232 - 8, aby - 60, AW - 24 + 8, aby + 8), B, 'Close', 'R6,3', 0)]
+AH = -(aby - 84)
+about = window((240, 240, 240 + AW, 240 + AH), 0x87000012, (0, -AH, AW, 0),
+               'About this computer', 0, about_icons)
+main = window((200, 200, 200 + W, 200 + H), 0x87000012, (0, -H, W, 0),
+              'More about this computer', 0, icons_groups + icons_rows + buttons)
+names = [('about', about), ('main', main)]
 out = bytearray(struct.pack('<4i', -1, 0, 0, 0))
 offset = 16 + 24 * len(names) + 4
 body = bytearray()
@@ -84,4 +113,4 @@ for name, d in names:
         body.append(0)
 out += struct.pack('<i', 0) + body
 open(sys.argv[1], 'wb').write(out)
-print('rows', len(icons_rows) // 2, 'buttons from', len(icons_groups) + len(icons_rows), 'height', H)
+print('rows', len(icons_rows) // 2, 'buttons from', len(icons_groups) + len(icons_rows), 'height', H, 'about height', AH)

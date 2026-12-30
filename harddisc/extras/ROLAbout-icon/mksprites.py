@@ -94,3 +94,8 @@ write('!Sprites11,ff9', [sprite('!rolabout', 68, DPI180), sprite('sm!rolabout', 
 for n in ('CoSprite,ff9', 'CoSprite22,ff9'):
     write(n, [sprite('co_rolabout', 40, DPI90)])
 write('CoSprite11,ff9', [sprite('co_rolabout', 80, DPI180)])
+# (1.02) the About window's picture: the same artwork, 96 pixels wide
+# (192 OS units), a name of its own in the Wimp's pool
+for n in ('Hero,ff9', 'Hero22,ff9'):
+    write(n, [sprite('rolabout_big', 96, DPI90)])
+write('Hero11,ff9', [sprite('rolabout_big', 192, DPI180)])
