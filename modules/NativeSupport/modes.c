@@ -168,8 +168,10 @@ p_poke (void *a)
 static void
 site_suspend (struct site *s)
 {
+  if (s < sites || s >= sites + SITES_MAX)
+    return;				/* (a copy: no entry of its own) */
   unsigned idx = s - sites;
-  struct pargs a = { 0, s->orig, s->addr, udf (UDF_BASE + idx) };
+  struct pargs a = { 0, s->orig, s->addr, site_word (idx) };
   if (nsuspended == SUSPEND_MAX || !probe_call (p_poke, &a))
     return;
   suspended[nsuspended].idx = idx;
@@ -197,11 +199,27 @@ ns_fixups_run (void)
 	  suspended[k++] = suspended[i];
 	  continue;
 	}
-      struct pargs a = { 0, udf (UDF_BASE + suspended[i].idx), s->addr, s->orig };
+      struct pargs a = { 0, site_word (suspended[i].idx), s->addr, s->orig };
       probe_call (p_poke, &a);		/* (not if it's something else now) */
     }
   nsuspended = k;
   ns_fixups = k != 0;
+}
+
+/* SVC mode's bank in the vcpu (r13, r14, SPSR), kept over SWIs made from
+   inside a trap: each writes SPSR_svc, and code that calls the kernel's
+   cache routines (OS_MMUControl 2) as natively, where they make no SWIs,
+   may be a SWI handler about to return with it. ADFFS's OS_SynchroniseCodeAreas
+   returned to its game in SVC mode (0.61). */
+static void
+svc_bank (unsigned keep[3], int put)
+{
+  volatile unsigned *b = (volatile unsigned *) (get_tls () + 16);
+  for (int i = 0; i < 3; i++)
+    if (put)
+      b[i] = keep[i];
+    else
+      keep[i] = b[i];
 }
 
 static void ill_body (int sig, void *si, void *uc);
@@ -447,7 +465,7 @@ ill_body (int sig, void *si, void *uc)
 	  return;
 	}
       struct site *s = site_at (pc, w);
-      if (s && site_hits)
+      if (s && site_hits && s >= sites && s < sites + SITES_MAX)
 	{
 	  unsigned k = s - sites;
 	  site_hits[2 * k]++;
@@ -474,8 +492,9 @@ ill_body (int sig, void *si, void *uc)
 	      /* new code: every OS_SynchroniseCodeAreas, module load and
 		 program start comes here, one area at a time (but not a
 		 whole-cache synchronisation: everything, data too) */
-	      unsigned old[2];
+	      unsigned old[2], keep[3];
 	      int masked = traps_in (old);
+	      svc_bank (keep, 0);
 	      if (!ns.in_full)
 		{
 		  struct pargs a = { R, 0, R[0], R[1] };
@@ -487,6 +506,7 @@ ill_body (int sig, void *si, void *uc)
 		  probe_call (p_sync_rma, 0);
 		  ns.full_syncs++;
 		}
+	      svc_bank (keep, 1);
 	      traps_back (masked, old);
 	      R[0] = lsys (R[7], R[0], R[1], R[2], 0, 0, 0);
 	      R[15] = pc + 4;
@@ -495,8 +515,11 @@ ill_body (int sig, void *si, void *uc)
 	  if (s->kind == KIND_DAADDR)
 	    {
 	      unsigned old[2];
+	      unsigned keep[3];
 	      int masked = traps_in (old);
+	      svc_bank (keep, 0);
 	      unsigned a = da_place (R);
+	      svc_bank (keep, 1);
 	      traps_back (masked, old);
 	      if (debug_faults)
 		{

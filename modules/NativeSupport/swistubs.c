@@ -365,6 +365,8 @@ mod_init (const char *tail, int instance, void *pw)
   site_hash = rma_claim (SITE_HASH * sizeof *site_hash);
   for (unsigned i = 0; site_hash && i < SITE_HASH; i++)
     site_hash[i] = 0;
+  for (unsigned i = 0; sites && i < SITES_MAX; i++)
+    sites[i].addr = sites[i].orig = sites[i].kind = 0;
   if (site_hits)
     for (unsigned i = 0; i < SITES_MAX * 2; i++)
       site_hits[i] = 0;
@@ -386,7 +388,10 @@ mod_init (const char *tail, int instance, void *pw)
   ok = ok && set_handler (SIGBUS_, fault_handler, &ns.old_bus);
   dbg ("fault-sigflags", ns.old_ill.flags, ns.old_segv.flags, ns.old_bus.flags);
   if (ok && claim_swi_vector ())
-    claim_dab_vector ();
+    {
+      claim_dab_vector ();
+      pe_init ();
+    }
   else
     ok = 0;
   if (!ok)
@@ -999,6 +1004,7 @@ mod_command (int index, const char *tail, int argc)
   newline ();
   line_out ("ARMEABISupport 1.05 mmaps over 100MB allowed: ", ns.aeabi105);
   line_out ("Aborts passed to handlers: ", ns.aborts);
+  line_out ("Privileged accesses to protected pages done: ", ns.priv_ldst);
   line_out ("IOC timer reads: ", ns.ioc);
   line_out ("Faults in emulations (failed): ", ns.probe_faults);
   line_out ("  of them passed on as data aborts: ", ns.emul_aborts);

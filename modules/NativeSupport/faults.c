@@ -181,6 +181,306 @@ fault_dump (unsigned *R, unsigned addr)
     lsys (SYS_rt_sigprocmask, 2, (unsigned) old, 0, 8, 0, 0);
 }
 
+/* (0.61) Page tables, phase 2 (5.31-64 with /riscos/page-tables): the
+   kernel enforces a page's access bits through mprotect, for user mode,
+   as Linux runs all of RISC OS in user mode. A privileged access the
+   bits allow (ADFFS's JIT writing a page it made user read-only, in ABT
+   mode; the kernel's SWIs writing into a program's pages) faults all
+   the same: it is done here, as the processor would, the page opened
+   for just that access and its protection put back. The tables are
+   read as the kernel keeps them (OS_ReadSysInfo 6 items 13, 14). */
+static unsigned *pe_l1, *pe_l2;	/* (as last applied: see pe_init) */
+static unsigned pe_lo, pe_n;	/* what's open now */
+
+static void
+pe_init (void)
+{
+  regs r = {{ 6, 0, 13 }};
+  if (swix_regs (0x58, &r) || !r.r[2])
+    return;
+  unsigned l1 = r.r[2];
+  r = (regs) {{ 6, 0, 14 }};
+  if (swix_regs (0x58, &r) || !r.r[2])
+    return;
+  /* what the kernel last applied (its shadows, c.LinuxC pt_build: after
+     the 16KB L1 and 4MB L2 come 16KB of L1 and application space's L2),
+     as a processor goes by its TLB until that is flushed: an entry
+     edited and not flushed yet must not decide how a page is left */
+  if (r.r[2] != l1 + 0x4000)
+    return;
+  pe_l1 = (unsigned *) (r.r[2] + 0x400000);
+  pe_l2 = pe_l1 + 0x1000;
+}
+
+/* the entry's AP[2:0] (APX in bit 2), or ~0 if the page isn't mapped */
+static unsigned
+pe_ap (unsigned a)
+{
+  /* (below &8000 the kernel keeps entries but doesn't apply them) */
+  if (a - 0x8000u >= 0x20000000u - 0x8000u || (pe_l1[a >> 20] & 3) != 1)
+    return ~0u;
+  unsigned e = pe_l2[a >> 12];
+  if (!(e & 2))
+    return ~0u;
+  return ((e >> 4) & 3) | ((e >> 7) & 4);
+}
+
+/* user mode's protection, as the kernel gives it (c.LinuxC pt_prot) */
+static unsigned
+pe_uprot (unsigned ap)
+{
+  return ap == 3 ? 7 : (ap == 2 || ap == 6 || ap == 7) ? 5 : 0;
+}
+
+/* open [a, a + n) for a privileged access (wr: a write), or 0 */
+static int
+pe_open (unsigned a, unsigned n, int wr)
+{
+  unsigned lo = a & ~0xfffu, hi = (a + n - 1) & ~0xfffu;
+  if (a + n - 1 < a)
+    return 0;
+  for (unsigned p = lo;; p += 0x1000)
+    {
+      unsigned ap = pe_ap (p);
+      if (ap == ~0u || !(ap & 3) || (wr && (ap & 4)))
+	return 0;
+      if (p == hi)
+	break;
+    }
+  pe_lo = a;
+  pe_n = n;
+  return lsys3 (SYS_mprotect, lo, hi - lo + 0x1000, 7) == 0;
+}
+
+static void
+pe_close (unsigned a, unsigned n)
+{
+  unsigned lo = a & ~0xfffu, hi = (a + n - 1) & ~0xfffu;
+  pe_n = 0;
+  for (unsigned p = lo;; p += 0x1000)
+    {
+      lsys3 (SYS_mprotect, p, 0x1000,
+	     pe_uprot (pe_ap (p)) & ((pe_l2[p >> 12] & 1) ? ~4u : ~0u));	/* (XN) */
+      if (p == hi)
+	break;
+    }
+}
+
+static unsigned
+pe_reg (const unsigned *R, unsigned n)
+{
+  return n == 15 ? R[15] + 8 : R[n];
+}
+
+static unsigned
+pe_shift (const unsigned *R, unsigned insn)
+{
+  unsigned v = pe_reg (R, insn & 15), amt = (insn >> 7) & 31;
+  switch ((insn >> 5) & 3)
+    {
+    case 0: return v << amt;
+    case 1: return amt ? v >> amt : 0;
+    case 2: return amt ? (unsigned) ((int) v >> amt) : (unsigned) ((int) v >> 31);
+    default:
+      return amt ? (v >> amt) | (v << (32 - amt))
+		 : (v >> 1) | ((R[16] & 0x20000000u) << 2);
+    }
+}
+
+static unsigned
+pe_ld (unsigned a, unsigned size, int sign)
+{
+  const volatile unsigned char *p = (const volatile unsigned char *) a;
+  if (size == 1)
+    return sign ? (unsigned) (int) (signed char) p[0] : p[0];
+  if (size == 2)
+    {
+      unsigned v = p[0] | p[1] << 8;
+      return sign ? (unsigned) (int) (short) v : v;
+    }
+  return p[0] | p[1] << 8 | p[2] << 16 | (unsigned) p[3] << 24;
+}
+
+static void
+pe_st (unsigned a, unsigned size, unsigned v)
+{
+  volatile unsigned char *p = (volatile unsigned char *) a;
+  if (size == 4 && !(a & 3))
+    {
+      *(volatile unsigned *) a = v;	/* whole, for other processes */
+      return;
+    }
+  p[0] = v;
+  if (size > 1)
+    p[1] = v >> 8;
+  if (size > 2)
+    {
+      p[2] = v >> 16;
+      p[3] = v >> 24;
+    }
+}
+
+static void
+pe_setpc (unsigned *R, unsigned v)
+{
+  if (v & 1)
+    R[16] |= CPSR_T;
+  R[15] = v & ~1u;
+}
+
+static int
+priv_ldst_1 (unsigned *R, unsigned addr)
+{
+  if (!pe_l2 || addr == R[15] || (R[16] & CPSR_T) || addr >= 0x20000000u)
+    return 0;
+  unsigned v = get_tls ();
+  if (!v || (*(volatile uint8_t *) (v + VCPU_CPSR) & 0x1f) == 0x10)
+    return 0;
+  if (pe_ap (addr) == ~0u)
+    return 0;
+  unsigned insn = *(volatile unsigned *) R[15];
+  unsigned rn = (insn >> 16) & 15, rd = (insn >> 12) & 15;
+  int L = (insn >> 20) & 1, P = (insn >> 24) & 1, U = (insn >> 23) & 1, W = (insn >> 21) & 1;
+  /* condition 15 is another set of instructions (NEON's VLD1 and VST1
+     would read as STR); LDRT, STRT and their halfword forms (P clear, W
+     set) are user mode's accesses: the fault is right */
+  if ((insn >> 28) == 15 || (!P && W && (insn & 0x0e000000u) != 0x08000000u
+			     && (insn & 0x0fb00ff0u) != 0x01000090u))
+    return 0;
+  if ((insn & 0x0fb00ff0u) == 0x01000090u)	/* SWP{B} */
+    {
+      unsigned size = (insn & (1u << 22)) ? 1 : 4, a = R[rn];
+      if (!pe_open (a, size, 1))
+	return 0;
+      unsigned t = pe_ld (a, size, 0);
+      pe_st (a, size, pe_reg (R, insn & 15));
+      pe_close (a, size);
+      R[rd] = t;
+      R[15] += 4;
+    }
+  else if ((insn & 0x0c000000u) == 0x04000000u)	/* LDR/STR{B} */
+    {
+      if ((insn & (1u << 25)) && (insn & 0x10u))
+	return 0;
+      unsigned off = (insn & (1u << 25)) ? pe_shift (R, insn) : insn & 0xfffu;
+      unsigned size = (insn & (1u << 22)) ? 1 : 4, base = pe_reg (R, rn);
+      unsigned moved = U ? base + off : base - off, a = P ? moved : base;
+      if (!pe_open (a, size, !L))
+	return 0;
+      unsigned t = L ? pe_ld (a, size, 0) : 0;
+      if (!L)
+	pe_st (a, size, pe_reg (R, rd));
+      pe_close (a, size);
+      if ((!P || W) && rn != 15)
+	R[rn] = moved;
+      R[15] += 4;
+      if (L)
+	{
+	  if (rd == 15)
+	    pe_setpc (R, t);
+	  else
+	    R[rd] = t;
+	}
+    }
+  else if ((insn & 0x0e000090u) == 0x00000090u && (insn & 0x60u))	/* LDRH etc. */
+    {
+      unsigned sh = (insn >> 5) & 3;
+      unsigned off = (insn & (1u << 22)) ? ((insn >> 4) & 0xf0u) | (insn & 15) : pe_reg (R, insn & 15);
+      unsigned base = pe_reg (R, rn), moved = U ? base + off : base - off, a = P ? moved : base;
+      int dbl = !L && sh >= 2, wr = !L && sh != 2;
+      unsigned size = dbl ? 8 : sh == 2 ? 1 : 2;
+      if (rd == 15 || (dbl && (rd & 1)) || !pe_open (a, size, wr))
+	return 0;
+      unsigned t0 = 0, t1 = 0;
+      if (L)
+	t0 = pe_ld (a, size, sh != 1);
+      else if (sh == 1)
+	pe_st (a, 2, pe_reg (R, rd));
+      else if (sh == 2)
+	{
+	  t0 = pe_ld (a, 4, 0);
+	  t1 = pe_ld (a + 4, 4, 0);
+	}
+      else
+	{
+	  pe_st (a, 4, pe_reg (R, rd));
+	  pe_st (a + 4, 4, pe_reg (R, rd + 1));
+	}
+      pe_close (a, size);
+      if ((!P || W) && rn != 15)
+	R[rn] = moved;
+      R[15] += 4;
+      if (L)
+	R[rd] = t0;
+      else if (sh == 2)
+	{
+	  R[rd] = t0;
+	  R[rd + 1] = t1;
+	}
+    }
+  else if ((insn & 0x0e000000u) == 0x08000000u && !(insn & (1u << 22)))	/* LDM/STM */
+    {
+      unsigned list = insn & 0xffffu, n = 0;
+      for (unsigned b = list; b; b &= b - 1)
+	n++;
+      if (!n || rn == 15)
+	return 0;
+      unsigned base = R[rn];
+      unsigned a = U ? base + (P ? 4 : 0) : base - 4 * n + (P ? 0 : 4);
+      if (!pe_open (a, 4 * n, !L))
+	return 0;
+      unsigned t[16], p = a;
+      for (unsigned r = 0; r < 16; r++)
+	if (list & (1u << r))
+	  {
+	    if (L)
+	      t[r] = pe_ld (p, 4, 0);
+	    else
+	      pe_st (p, 4, pe_reg (R, r));
+	    p += 4;
+	  }
+      pe_close (a, 4 * n);
+      if (W)
+	R[rn] = U ? base + 4 * n : base - 4 * n;
+      R[15] += 4;
+      if (L)
+	for (unsigned r = 0; r < 16; r++)
+	  if (list & (1u << r))
+	    {
+	      if (r == 15)
+		pe_setpc (R, t[r]);
+	      else
+		R[r] = t[r];
+	    }
+    }
+  else
+    return 0;
+  ns.priv_ldst++;
+  return 1;
+}
+
+
+struct peargs { unsigned *R, addr; };
+static int p_ldst (void *a) { struct peargs *p = a; return priv_ldst_1 (p->R, p->addr); }
+
+/* the faulting instruction, done here: 1 if it was. Under a probe: the
+   page may be past the end of its file, say (SIGBUS); then the page is
+   closed and the fault goes on to RISC OS */
+static int
+priv_ldst (unsigned *R, unsigned addr)
+{
+  if (!pe_l2 || pe_ap (addr) == ~0u)
+    return 0;
+  unsigned old[2];
+  int masked = traps_in (old);
+  struct peargs a = { R, addr };
+  int ok = probe_call (p_ldst, &a);
+  if (pe_n)
+    pe_close (pe_lo, pe_n);
+  traps_back (masked, old);
+  return ok;
+}
+
 static void
 fault_body (int sig, void *si, void *uc)
 {
@@ -199,6 +499,8 @@ fault_body (int sig, void *si, void *uc)
       return;
     }
   if (!dab_claimed && emulate_ioc (R, addr))
+    return;
+  if (sig == SIGSEGV_ && code == 2 && priv_ldst (R, addr))
     return;
   /* The port's mode switches all end: strb r1, [r0, #13] (the new mode
      byte); ...; tst r1, #&220; strne r0, [r0, -r0] (T or E: stop); msr

@@ -79,12 +79,101 @@ udf_imm (unsigned w)
   return (int) (((w >> 8) & 0xfff) << 4 | (w & 15));
 }
 
+/* (0.61) An MRS or MSR (register) outside the ROM keeps its register and
+   its field mask where they were, in a UDF that says all it was, instead
+   of a number in the table. A program may build code from its own by
+   changing those: ADFFS's JIT copies an MSR CPSR_c, R0 of its module and
+   sets bit 19 to make it CPSR_cf. With a number there, that was a number
+   of nothing (&81A0: "undefined instruction", and the game's loader
+   ended), and a register put in an MRS's copy another site's number.
+     MSR xPSR_<mask>, Rm:  E7F <mask> <A7: CPSR, B7: SPSR> F <Rm>
+     MRS Rd, xPSR:         E7F E <Rd> <5: CPSR, 6: SPSR> F D
+   Always executed ones only (a UDF has no condition). */
+static unsigned
+psr_udf (unsigned x)
+{
+  unsigned spsr = (x >> 22) & 1;
+  if ((x & 0xffb0fff0u) == 0xe120f000u)
+    return 0xe7f000f0u | (x & 0x000f000fu) | (spsr ? 0xb700u : 0xa700u);
+  if ((x & 0xffbf0fffu) == 0xe10f0000u)
+    return 0xe7fe00fdu | (x & 0xf000u) | (spsr ? 0x600u : 0x500u);
+  return 0;
+}
+
+/* and back: the instruction, or 0 if w isn't one of those */
+static unsigned
+psr_of_udf (unsigned w)
+{
+  if ((w & 0xfff0fff0u) == 0xe7f0a7f0u)
+    return 0xe120f000u | (w & 0x000f000fu);
+  if ((w & 0xfff0fff0u) == 0xe7f0b7f0u)
+    return 0xe160f000u | (w & 0x000f000fu);
+  if ((w & 0xffff0fffu) == 0xe7fe05fdu)
+    return 0xe10f0000u | (w & 0xf000u);
+  if ((w & 0xffff0fffu) == 0xe7fe06fdu)
+    return 0xe14f0000u | (w & 0xf000u);
+  return 0;
+}
+
+static unsigned short *site_hash;	/* site index + 1, by address and word */
+#define SITE_HASH 32768u		/* (a power of 2, twice SITES_MAX) */
+#define SITE_PROBES 32
+#define SITE_ROM_LO 0x20810000u		/* (the ROM's sites keep numbers) */
+#define SITE_ROM_HI 0x20c00000u
+
+static unsigned
+site_hash_of (unsigned addr, unsigned orig)
+{
+  return ((addr >> 2) * 2654435761u ^ orig * 40503u) >> 17;
+}
+
+/* what stands for site i in memory */
+static unsigned
+site_word (unsigned i)
+{
+  unsigned w = sites[i].kind == KIND_PSR
+	       && sites[i].addr - SITE_ROM_LO >= SITE_ROM_HI - SITE_ROM_LO
+	       ? psr_udf (sites[i].orig) : 0;
+  return w ? w : udf (UDF_BASE + i);
+}
+
+/* the PSR site made at addr for orig, or NULL */
+static struct site *
+site_find (unsigned addr, unsigned orig)
+{
+  unsigned h = site_hash_of (addr, orig);
+  for (int k = 0; site_hash && k < SITE_PROBES; k++)
+    {
+      unsigned v = site_hash[(h + k) & (SITE_HASH - 1)];
+      if (!v)
+	break;
+      if (sites[v - 1].addr == addr && sites[v - 1].orig == orig
+	  && sites[v - 1].kind == KIND_PSR)
+	return &sites[v - 1];
+    }
+  return NULL;
+}
+
 /* The site for UDF #n at pc. A PSR instruction doesn't depend on where it
    is, so a copy of patched code (a module copying a routine into its
    workspace) works too; the others are where they were patched. */
 static struct site *
 site_at (unsigned pc, unsigned w)
 {
+  unsigned orig = psr_of_udf (w);
+  if (orig)
+    {
+      /* made here: its entry (for the counts, and a stub once it's busy);
+	 a copy, changed or not: just the instruction */
+      static struct site copy;
+      struct site *t = site_find (pc, orig);
+      if (t)
+	return t;
+      copy.addr = pc;
+      copy.orig = orig;
+      copy.kind = KIND_PSR;
+      return &copy;
+    }
   int imm = udf_imm (w);
   if (imm < UDF_BASE || (unsigned) (imm - UDF_BASE) >= nsites)
     return NULL;
@@ -103,8 +192,6 @@ static unsigned nsyncwho, syncwho_lost, syncwho_logged;
 static int syncwho_cur = -1;	/* the row whose sync is being patched */
 static unsigned app_sites;	/* sites made in application space (ever) */
 static void dbg (const char *what, unsigned a, unsigned b, unsigned c);
-#define SITE_HASH 32768u		/* (a power of 2, twice SITES_MAX) */
-static unsigned short *site_hash;	/* site index + 1, by address and word */
 static unsigned sites_reused;
 static int
 site_add (unsigned *p, unsigned kind)
@@ -118,8 +205,8 @@ site_add (unsigned *p, unsigned kind)
   unsigned i, h = 0;
   if (site_hash)
     {
-      h = (((unsigned) p >> 2) * 2654435761u ^ *p * 40503u) >> 17;
-      for (int k = 0; k < 8; k++)
+      h = site_hash_of ((unsigned) p, *p);
+      for (int k = 0; k < SITE_PROBES; k++)
 	{
 	  unsigned v = site_hash[(h + k) & (SITE_HASH - 1)];
 	  if (!v)
@@ -129,12 +216,15 @@ site_add (unsigned *p, unsigned kind)
 	    {
 	      if ((unsigned) p < 0x20000000u && syncwho_cur >= 0)
 		syncwho[syncwho_cur].sites++;
-	      *p = udf (UDF_BASE + v - 1);
+	      *p = site_word (v - 1);
 	      sites_reused++;
 	      return 1;
 	    }
 	}
     }
+  /* (numbers that would read as one of the above: left out) */
+  while (nsites < SITES_MAX && psr_of_udf (udf (UDF_BASE + nsites)))
+    nsites++;
   i = nsites;
   if (i == SITES_MAX)
     {
@@ -143,7 +233,7 @@ site_add (unsigned *p, unsigned kind)
     }
   nsites++;
   if (site_hash)
-    for (int k = 0; k < 8; k++)
+    for (int k = 0; k < SITE_PROBES; k++)
       if (!site_hash[(h + k) & (SITE_HASH - 1)])
 	{
 	  site_hash[(h + k) & (SITE_HASH - 1)] = i + 1;
@@ -168,6 +258,6 @@ site_add (unsigned *p, unsigned kind)
   sites[i].addr = (unsigned) p;
   sites[i].orig = *p;
   sites[i].kind = kind;
-  *p = udf (UDF_BASE + i);
+  *p = site_word (i);
   return 1;
 }

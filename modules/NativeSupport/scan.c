@@ -90,7 +90,15 @@ literal_word (const unsigned *p, const unsigned *lo, const unsigned *hi)
 	{
 	  unsigned off = x & 0xfff;
 	  const unsigned *t = (const unsigned *) ((unsigned) (q + 2) + (x & 0x800000u ? off : 0u - off));
-	  if (t == p && !(off & 3))
+	  /* (0.61) but an always executed MSR CPSR_c or _cf, Rm behind the
+	     load is taken for the instruction it is: code templates have
+	     such loads that aren't one yet (ADFFS's JIT has nine: the next
+	     template's "LDR Rx, [pc, #-n]" has its offset put in later), and
+	     a real one gets the UDF, which works wherever it's put. A load
+	     from before it still says "leave this" (Jon Abbott's and David
+	     Sharp's marks for code they copy). */
+	  if (t == p && !(off & 3)
+	      && ((x & 0x800000u) || (*p & 0xfff7fff0u) != 0xe121f000u))
 	    return 1;
 	}
       else if ((x & 0x0f1f0000u) == 0x0d1f0000u)	/* LDC [pc, #+-n] (LDF) */

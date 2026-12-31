@@ -652,6 +652,55 @@ orig_word (unsigned a, unsigned w, unsigned lo, unsigned hi, unsigned *orig)
 {
   if ((w & 0xfff000f0u) == 0xe7f000f0u)
     {
+      /* (0.61) one that says what it was could still be data that looks
+	 like it: only where one was made, or in a copy of the words round
+	 one (as below, for each place the same instruction was). A copy a
+	 program changed (a JIT's) is left. */
+      unsigned was = psr_of_udf (w);
+      if (was)
+	{
+	  if (site_find (a, was))
+	    {
+	      *orig = was;
+	      return 1;
+	    }
+	  int near = 0;
+	  unsigned b4 = 0, af = 0, y, z, gone = ~0u;
+	  for (unsigned i = 0; i < nsites; i++)
+	    {
+	      struct site *t = &sites[i];
+	      /* (gone: a page of a program that isn't there now; each read
+		 of it would be a signal) */
+	      if (t->orig != was || t->kind != KIND_PSR || !t->addr
+		  || t->addr >> 12 == gone)
+		continue;
+	      if (t->addr != a)
+		{
+		  if (!near)
+		    {
+		      near = 1;
+		      if (a - 4 >= lo ? (b4 = *(volatile unsigned *) (a - 4), 0) : !safe_rd (a - 4, &b4))
+			near = -1;
+		      if (a + 8 <= hi ? (af = *(volatile unsigned *) (a + 4), 0) : !safe_rd (a + 4, &af))
+			near = -1;
+		    }
+		  if (near < 0)
+		    return 0;
+		  if (!safe_rd (t->addr, &y))
+		    {
+		      gone = t->addr >> 12;
+		      continue;
+		    }
+		  if (y != w
+		      || !safe_rd (t->addr - 4, &y) || y != b4
+		      || !safe_rd (t->addr + 4, &z) || z != af)
+		    continue;
+		}
+	      *orig = was;
+	      return 1;
+	    }
+	  return 0;
+	}
       int imm = udf_imm (w);
       if (imm < UDF_BASE || (unsigned) (imm - UDF_BASE) >= nsites)
 	return 0;

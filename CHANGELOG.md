@@ -8,6 +8,33 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### NativeSupport 0.61: ADFFS's games run (31 Dec 2026; with ROM 5.31-64)
+
+- **A patched MRS or MSR outside the ROM describes itself** (`sites.c`,
+  psr_udf): the undefined instruction holds the mask or destination and
+  the register, not a site number, so code that copies or edits its own
+  templates (ADFFS's JIT ORs in the flags bit and Rd) still does what the
+  edited instruction says. Before: "undefined instruction".
+- **Privileged accesses to protected pages** (`faults.c`, priv_ldst): with
+  5.31-64's page tables enforced, an LDR/STR/LDM/STM (and byte, halfword,
+  doubleword) from a privileged mode to a page only privileged code may
+  use is done here, with the page opened for it and always closed again.
+  LDRT/STRT and user mode still abort, as natively. Counted in
+  `*NativeSupport`. Does nothing without the page tables.
+- **Synchronising code keeps SVC mode's r13, r14 and SPSR** (`modes.c`,
+  svc_bank): NativeSupport's own SWIs changed SPSR_svc under the caller,
+  and ADFFS returned to its game in SVC mode ("Modifying hardware
+  vectors").
+- **OS_SynchroniseCodeAreas undoes a self-describing word only at a site it
+  knows** or in an exact copy (`sync.c`, orig_word), so data that looks
+  like one isn't changed.
+- **MSR CPSR after a negative-offset LDR isn't taken for a literal**
+  (`scan.c`, literal_word).
+- In the A72 VM: see ROM 5.31-64's changelog for the games. With the page
+  tables off: desktop normal, no faults, RTSupport's tests and T64 pass,
+  speed as 0.60 (MRS/MSR 114-117 cs against 111-117 for the same test
+  under QEMU; an earlier run gave 123-133). Not yet on a Pi.
+
 ### NativeSupport 0.60 (cont.), rol-fb and init: what native RISC OS gives ADFFS, a screen's EDID, no log on the screen (31 Dec 2026; riscos-support 1.0.0115-1, with ROM 5.31-63)
 
 David Sharp's tests of Jon Abbott's ADFFS found where RISC OS on Linux
