@@ -37,11 +37,21 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   (either copy of a doubly mapped one); room past an area's size is made
   usable (its file lengthened, and kept so when the area changes size).
   Before, reason 13 was an unknown reason.
-- Tested in the A72 VM: without the switch, T64 as on 5.31-63. GraphicsV 9
+- **VSync** (`mixed/Linux/SocketKVM`): GraphicsV 1 every 2 cs (50 Hz) from
+  an OS_CallEvery ticker, and DisplayFeatures no longer says there's none
+  (NoVsyncIRQ): OS_Byte 19 waits for it, Event 4 comes, and programs that
+  draw on VSync can.
+- **An area's file isn't cut below room OS_Memory 13 gave out**: a shrink
+  and grow again there gave rol-fb, reading the screen, a bus error, which
+  ended RISC OS (status 135).
+- Tested in the A72 VM: without the switch, T64 as on 5.31-63 (with VSync
+  on). GraphicsV 9
   and OS_Memory 13 give the screen (GVT test). With the switch, ADFFS
   2.88's "Boot floppy" of Lemmings gets past mapping the screen at
-  &1F88000, its game mode and its framestore tables; then RISC OS on Linux
-  ends with a bus error (status 135) not yet traced.
+  &1F88000, its game mode and its framestore tables and runs, no longer
+  ending RISC OS; the game doesn't draw yet (it waits, apparently for
+  ADFFS's blitter, which natively runs from RTSupport, which RISC OS on
+  Linux doesn't have).
 
 ## 5.31-63 (built 31 Dec 2026)
 

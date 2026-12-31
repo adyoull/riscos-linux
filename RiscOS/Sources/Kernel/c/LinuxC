@@ -145,6 +145,7 @@ static void log_hex(const char *what, uint32_t v) {
 static void map_changed(uint32_t kind);
 static void map_span(const void *start, uint32_t bytes, uint32_t kind);
 void ptemu_appspace(void);                // (5.31-64) page tables, at the end
+uint32_t pt_ext_min(struct DANode *d, uint32_t len);
 void ptemu_da(struct DANode *d);
 struct rlimit { unsigned long rlim_cur, rlim_max; };
 
@@ -336,8 +337,10 @@ __value_in_regs struct MMresult do_MoveMemory(uint32_t number, int amount, struc
     // Is it backed by a Linux file?
     if (da->File >= 0) {
 
-      // Truncate file
-      ix_ftruncate(da->File, newSize - fudge);
+      // Truncate file (5.31-64: not below room OS_Memory 13 gave out, which
+      // another process, rol-fb, may be reading: a shrink and grow again
+      // there was a bus error in rol-fb, the end of RISC OS)
+      ix_ftruncate(da->File, pt_ext_min(da, newSize - fudge));
 
     } else {
 
@@ -1112,6 +1115,15 @@ void ptemu_changed(uint32_t a, uint32_t n) {
       }
       changed = 1;
     }
+  // entries for the first 32KB (zero page and the 26-bit OS's workspace)
+  // aren't applied (Linux keeps page 0; application space starts at
+  // &8000): the first few are logged
+  for (uint32_t i = lo; i < 8 && i < hi; ++i)
+    if (pt_l2[i] != pt_sh2[i]) {
+      static int nlog;
+      if (nlog++ < 16) { log_hex("ptemu: low page entry set, page ", i); log_hex("  entry ", pt_l2[i]); }
+      pt_sh2[i] = pt_l2[i];
+    }
   for (uint32_t i = lo < 8 ? 8 : lo; i < hi; ++i)
     if (pt_l2[i] != pt_sh2[i]) {
       pt_sh2[i] = pt_l2[i];
@@ -1160,4 +1172,9 @@ uint32_t ptemu_mapio(uint32_t pa, uint32_t size) {
 static void pt_keep_ext(struct DANode *d) {
   if (d == pt_ext_da && d->File >= 0 && get_file_size(d->File) < pt_ext_len)
     ix_ftruncate(d->File, pt_ext_len);
+}
+
+// a length to cut an area's file to: not below room OS_Memory 13 gave out
+uint32_t pt_ext_min(struct DANode *d, uint32_t len) {
+  return d == pt_ext_da && len < pt_ext_len ? pt_ext_len : len;
 }

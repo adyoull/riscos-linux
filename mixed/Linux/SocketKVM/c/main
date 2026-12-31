@@ -43,6 +43,7 @@
 
 static int socket = -1;
 static int gv_id;
+static bool vsync_on;
 static volatile bool mode_sync;
 static unsigned currentX, currentY;
 static volatile int poll_word;
@@ -210,7 +211,18 @@ _kernel_oserror *init(const char *cmd_tail, int podule_base, void *pw) {
 _kernel_oserror *final(int fatal, int podule, void *pw) {
   (void)pw;
   _kernel_oserror *e = 0;
+  if (vsync_on) _swix(OS_RemoveTickerEvent, _INR(0, 1), VSync, pw);
+  vsync_on = false;
   return e;
+}
+
+/* the 50 Hz ticker: GraphicsV 1, VSync (interrupts off, as from a
+   driver's interrupt) */
+int VSync_handler(_kernel_swi_regs *regs, void *pw) {
+  (void)regs;
+  (void)pw;
+  _swix(OS_CallAVector, _IN(4) | _IN(9), (gv_id << 24) | GraphicsV_VSync, GraphicsV);
+  return 1;
 }
 
 // The keyboard LEDs (KeyV_NotifyLEDState's R1: bit 0 Caps Lock, 1 Num Lock,
@@ -248,6 +260,12 @@ int Keyv_handler(_kernel_swi_regs *regs, void *pw) {
     _swi(OS_ScreenMode, _INR(0, 2) | _OUT(0), ScreenModeReason_RegisterDriver, 0, "Linux Socket Video", &gv_id);
     _swi(OS_Claim, _INR(0, 2), GraphicsV, &Graphics, pw);
     _swi(OS_ScreenMode, _INR(0, 2), ScreenModeReason_StartDriver, gv_id, "Linux Socket Video");
+    /* (5.31-64) VSync, as a real video driver raises it each frame
+       (GraphicsV 1): every 2 cs, 50 Hz, an Archimedes' frame rate.
+       Before, DisplayFeatures said there was none (NoVsyncIRQ): OS_Byte
+       19 didn't wait, Event 4 never came, and a program that draws on
+       VSync (ADFFS's blitter: a game's picture) never did. */
+    if (!vsync_on && !_swix(OS_CallEvery, _INR(0, 2), 1, VSync, pw)) vsync_on = true;
   }
   return 1;
 }
@@ -333,7 +351,7 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
   switch(r->r[4] & 0xFFFFFF) {
 
     case GraphicsV_DisplayFeatures:
-      r->r[0] = GVDisplayFeature_HardwarePointer | GVDisplayFeature_NoVsyncIRQ;
+      r->r[0] = GVDisplayFeature_HardwarePointer;  /* (5.31-64) VSync: VSync_handler */
       r->r[1] = 0x38;
       r->r[2] = 2;
       r->r[4] = 8;
