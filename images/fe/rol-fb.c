@@ -362,11 +362,21 @@ edid_log (uint32_t conn)
   struct drm_mode_get_blob gb;
   memset (&gb, 0, sizeof gb);
   gb.blob_id = blob;
-  gb.length = sizeof e;
+  /* its size first: Linux copies the blob only when asked for exactly it */
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) || gb.length < 128
+      || gb.length > sizeof e)
+    return;
   gb.data = (uintptr_t) e;
-  if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) || gb.length < 128)
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb))
     return;
   unsigned len = gb.length > sizeof e ? sizeof e : gb.length;
+  static const unsigned char hdr[8] = { 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0 };
+  if (memcmp (e, hdr, 8) != 0)
+    {
+      fprintf (stderr, "rol-fb: screen: EDID %u bytes, not valid (starts %02x %02x %02x %02x)\n",
+	       len, e[0], e[1], e[2], e[3]);
+      return;
+    }
   char maker[4] = { (char) ('@' + ((e[8] >> 2) & 31)),
 		    (char) ('@' + (((e[8] & 3) << 3) | (e[9] >> 5))),
 		    (char) ('@' + (e[9] & 31)), 0 };
