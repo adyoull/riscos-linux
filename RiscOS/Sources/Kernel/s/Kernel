@@ -723,7 +723,31 @@ CallASWIR12 ROUT
 ; +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
       [ PVSys > 0
+; (5.31-63) As natively, where KSWI is a real SWI, a module that has
+; claimed the SWI processor vector sees the kernel's own SWIs: if the
+; vector holds anything but the kernel's SVC or the claimant that said it
+; needn't see them (NativeSupport: OS_ClaimProcessorVector bit 9,
+; SWIVec_Quiet), the SWI after the BL is made for real. ADFFS catches *GO,
+; *RMLoad and running a file there (OS_FSControl, OS_Module): before
+; 5.31-63 those went past it on RISC OS on Linux (David Sharp's tests; the
+; peer check). The test uses no flags: KSWI's condition is tested again
+; by the SWI it returns to.
 KSVC    Push    "r10-r12"
+        LDR     r12, =ZeroPage
+        LDR     r11, [r12, #ProcVec_SWI]
+        LDR     r10, =SVC
+        SUB     r10, r11, r10
+        CLZ     r10, r10                ; 32 if it's the kernel's
+        LDR     r12, [r12, #SWIVec_Quiet]
+        SUB     r12, r11, r12
+        CLZ     r12, r12                ; 32 if it's the quiet claimant's
+        ORR     r10, r10, r12
+        AND     r10, r10, #32
+        ADD     pc, pc, r10, LSR #2     ; on to KSVC_Direct if either
+        NOP
+        Pull    "r10-r12"               ; someone else's: a real SWI
+        MOV     pc, r14
+KSVC_Direct
         LDR     r11, [r14], #4          ; extract SWI number to r11
         BIC     r11, r11, #&FF000000
         Push    "r0, r11,r14"           ; push SWI number and return address

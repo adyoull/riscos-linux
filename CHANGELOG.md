@@ -6,6 +6,38 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-63 (built 31 Dec 2026)
+
+5.31-62 plus the changes below, from David Sharp's tests of ADFFS (Jon
+Abbott's) on RISC OS on Linux and the peer check of his report (the
+owner's rule: ROL behaves as native RISC OS does, so ADFFS needs no
+changes), and the owner's report of odd start-up and shutdown screens.
+
+- **The kernel's own SWIs reach a claimed SWI vector** (`s/Kernel`, KSVC):
+  natively KSWI is a real SWI, so a module on the SWI processor vector
+  sees *GO's, *RMLoad's and running a file's OS_FSControl and OS_Module
+  (ADFFS catches them there); here they went straight to the kernel. Now,
+  if the vector holds anything but the kernel's own handler or the
+  claimant that said it needn't see them, the SWI after the BL is made for
+  real. The test changes no flags.
+- **OS_ClaimProcessorVector bit 9** (`s/ExtraSWIs`, ZeroPage
+  `SWIVec_Quiet`): claiming the SWI vector with it says the claimant
+  needn't see the kernel's own SWIs (NativeSupport 0.60), so nothing slows
+  down until another module claims the vector.
+- **OS_MMUControl 2's MMU_Changing* routines are a DSB** (`s/Linux`): they
+  were do_IMB_Full, which had NativeSupport rescan the whole RMA after
+  every page ADFFS's JIT maps. There are no RISC OS page tables to have
+  changed; code is synchronised through IMB_Range and IMB_List.
+- **SocketKVM's answer to a mode selector** (`mixed/Linux/SocketKVM`):
+  format 0 selectors only, their NColour and ModeFlags passed on in the
+  VIDC list's control list (`ControlList_*`), and 60 Hz for "any frame
+  rate" (-1 gave a negative pixel rate).
+- Tested in the native A72 VM with NativeSupport 0.60 (T64): modes and odd
+  sizes as 5.31-62, OS_PlatformFeatures 34, OS_MMUControl (indices 10-17
+  give the DSB), a claimed SWI vector counts *RMLoad's OS_Module (1),
+  the desktop and Edit/Draw/Paint. ADFFS 2.88: a floppy image's
+  double-click opens it. ROM sha256 2acea4b8888f35682ef2847be0da1009c0b82f5ad129b7419b894ed9d0aac8aa.
+
 ## 5.31-62 (built 30 Dec 2026)
 
 5.31-61 plus two from Jon Abbott (ADFFS, trying RoWin; RISC OS on Linux

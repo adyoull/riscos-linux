@@ -382,8 +382,11 @@ PPLAccess            ; EL1EL0
 ;      here, Linux keeping its TLBs).
 ;   2  read ARMop: r0 bits 8-15 the index (ARMop_*); out r0 the routine.
 ;      The MMU_Changing* slots, which are UND_Op here so that the kernel
-;      never calls them by mistake, give do_IMB_Full instead: a caller
-;      that thinks it changed page tables gets the cache work it expects.
+;      never calls them by mistake, give a DSB (5.31-63; do_IMB_Full
+;      before): there are no RISC OS page tables to have changed, and
+;      do_IMB_Full had NativeSupport rescan the whole RMA each time, which
+;      ADFFS's JIT does after every page it maps (David Sharp's tests; the
+;      peer check). Code is synchronised through IMB_Range and IMB_List.
 MMUControlSWI   Entry
         BL      MMUControlSub
         PullEnv
@@ -439,7 +442,7 @@ MMUControl_GetARMop
         LDR     r0, [r0]
         ADR     lr, UND_Op
         TEQ     r0, lr
-        ADREQ   r0, do_IMB_Full
+        ADREQ   r0, DSB_Op
         Pull    "pc"
 
         MACRO

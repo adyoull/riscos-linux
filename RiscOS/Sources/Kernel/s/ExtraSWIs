@@ -30,7 +30,10 @@
 ;                               7+ = reserved for future use
 ;                       8       0 = release
 ;                               1 = claim
-;                       9-31    reserved (set to 0)
+;                       9       (RISC OS on Linux, 5.31-63: SWI vector only)
+;                               1 = this claimant needn't see the kernel's
+;                               own SWIs (they go straight to the kernel)
+;                       10-31   reserved (set to 0)
 ;               r1 = replacement value
 ;               r2 = value which should currently be on vector (only needed for release)
 ;
@@ -52,12 +55,27 @@ ClaimProcVecSWI ROUT
 
         TST     r0, #1:SHL:8
         LDRNE   r1, [r5, r3, LSL #2]!   ; If claiming then return current value (r5->vector to replace).
+      [ Linux
+        BNE     %FT05
+      |
         BNE     %FT10
+      ]
 
         LDR     r3, [r5, r3, LSL #2]!   ; Releasing so get current value (r5->vector to replace).
         TEQ     r2, r3                  ; Make sure it's what the caller thinks it is.
         ADRNEL  r0, ErrorBlock_NaffRelease
         BNE     %FT20
+      [ Linux
+        B       %FT10
+; (5.31-63) Claiming the SWI vector with bit 9 set: the claimant needn't
+; see the kernel's own SWIs (KSVC in s.Kernel; NativeSupport, which passes
+; them on as they come). Older ROMs ignore bit 9.
+05      TEQ     r3, #2
+        BNE     %FT10
+        TST     r0, #1:SHL:9
+        LDRNE   r3, =ZeroPage
+        STRNE   r4, [r3, #SWIVec_Quiet]
+      ]
 10
         STR     r4, [r5]                ; Store replacement value.
         PLP                             ; Restore IRQs.
