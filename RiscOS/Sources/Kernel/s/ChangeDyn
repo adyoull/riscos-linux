@@ -4528,7 +4528,12 @@ CreateChocolateBlockArray ROUT
 ;
 ClaimChocolateBlock ROUT
         Push    "r1,r4,lr"        ;Don't change lr_irq below as it maybe not preserved
-        SEI     IRQ32_mode,,r4    ;protect critical manipulation from interrupt re-entry
+        ; (5.31-64) IRQs off in the caller's mode: SEI IRQ32_mode switched to
+        ; IRQ mode wherever SEI is an MSR (PVirt, pre-ARMv6), and Free uses lr
+        ; as a temporary, so OS_Release from IRQ mode came back with r14_irq
+        ; changed (RTSupport's return_to_foreground relies on it). CPSID on
+        ; ARMv6 and later never changed the mode.
+        SEI     ,lr,r4            ;protect critical manipulation from interrupt re-entry
         LDR     r2,[r3,#8]        ;pick up block container at front of free list
         CMP     r2,#0
         BEQ     ClaimChocolateBlock_NoneFree
@@ -4561,7 +4566,12 @@ ClaimChocolateBlock_NoneFree
 ;
 FreeChocolateBlock ROUT
         Push    "r2,r3,r4,lr"
-        SEI     IRQ32_mode,,r4    ;protect critical manipulation from interrupt re-entry
+        ; (5.31-64) IRQs off in the caller's mode: SEI IRQ32_mode switched to
+        ; IRQ mode wherever SEI is an MSR (PVirt, pre-ARMv6), and Free uses lr
+        ; as a temporary, so OS_Release from IRQ mode came back with r14_irq
+        ; changed (RTSupport's return_to_foreground relies on it). CPSID on
+        ; ARMv6 and later never changed the mode.
+        SEI     ,lr,r4            ;protect critical manipulation from interrupt re-entry
         ADD     r3,r1,#12         ;r3 -> first block container
         SUB     r2,r2,#4          ;r2 -> container for block (if valid)
         CMP     r2,r3

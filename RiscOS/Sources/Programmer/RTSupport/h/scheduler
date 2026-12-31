@@ -103,6 +103,7 @@ extern volatile uint32_t Priority;
 extern void **IRQsema;
 extern void *IRQStk;
 extern void *PreEmptionRecoveryPtr;
+extern uint32_t ISFExtra;
 extern const void * const volatile VectorClaimAddress;
 extern priority_t PriorityTable[256];
 extern _kernel_oserror ErrorBlock_PollwordInUse;

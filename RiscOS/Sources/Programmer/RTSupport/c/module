@@ -236,6 +236,9 @@ _kernel_oserror *module_Initialise(const char *cmd_tail, int podule_base, void *
        an MRC there) */
     uint32_t flags = 0;
     _swix(OS_PlatformFeatures, _IN(0) | _OUT(0), 0, &flags);
+    /* RISC OS on Linux's kernel pushes r14_svc and SPSR_svc below each IRQ
+       stack frame, between the frame and UnthreadV's R10 and return address */
+    ISFExtra = (flags & (1u << 22)) ? 8 : 0;
     if (!(flags & (1u << 22) /* CPUFlag_NoPhysicalPages */))
     {
       uint32_t ID;

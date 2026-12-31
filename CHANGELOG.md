@@ -52,6 +52,23 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   ending RISC OS; the game doesn't draw yet (it waits, apparently for
   ADFFS's blitter, which natively runs from RTSupport, which RISC OS on
   Linux doesn't have).
+- **OS_Release (and other frees of the kernel's small blocks) from IRQ
+  mode no longer change r14_irq** (`s/ChangeDyn`): Claim/FreeChocolateBlock
+  turned IRQs off with `SEI IRQ32_mode`, which on RISC OS on Linux (where
+  SEI is an MSR, not CPSID) switched into IRQ mode, and Free used lr as a
+  scratch register there. Now `SEI ,lr,r4` (IRQs off, mode kept), as CPSID
+  does on ARMv6 and later. Found through RTSupport, whose scheduler calls
+  OS_Release in IRQ mode and relies on r14_irq afterwards.
+- **RTSupport works on RISC OS on Linux** (source only; still not in the
+  ROM, Components keeps it HDR): the kernel there saves r14_svc and
+  SPSR_svc below each IRQ frame, so RTSupport now finds the frame past
+  them (`ISFExtra`, 8 when OS_PlatformFeatures says no physical pages,
+  else 0), copies them with the frame, and restores them when a
+  pre-empted routine resumes. Together with c34984f (no MRC CPU check, no
+  sparse area there). In the VM with it in the ROM: its Test/test1 and a
+  test where a routine pre-empts the foreground 150 times pass, no faults.
+  Not yet put in the ROM: with ADFFS loaded as well, SoundDMA's own
+  RTSupport routine aborts (being looked at).
 
 ## 5.31-63 (built 31 Dec 2026)
 
