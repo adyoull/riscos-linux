@@ -21,6 +21,10 @@
         IMPORT  do_AMBControlSWI
         IMPORT  do_DynArea_AplSpaceLimit
         IMPORT  do_DynArea_AlterFile
+        IMPORT  ptemu_osri6
+        IMPORT  ptemu_all
+        IMPORT  ptemu_entry
+        IMPORT  ptemu_changed
         IMPORT  __HAL_hwcap
         IMPORT  __HAL_rampages
         IMPORT  __HAL_cacheinfo
@@ -202,6 +206,25 @@ UND_Op
         DebugTX "Bad ARMOp"
         UND
 
+; (5.31-64) The TLB_Invalidate* and MMU_Changing* ARMops: the emulated
+; page tables' changes made real (c.LinuxC). Every register is kept (an
+; ARMop may corrupt only a1; callers such as ADFFS rely on that).
+PT_All
+        Push    "a1-a4, ip, lr"
+        DCI     &F57FF04F              ; DSB SY
+        BL      ptemu_all
+        Pull    "a1-a4, ip, pc"
+PT_Entry                                ; a1 = the page's address
+        Push    "a1-a4, ip, lr"
+        DCI     &F57FF04F              ; DSB SY
+        BL      ptemu_entry
+        Pull    "a1-a4, ip, pc"
+PT_Entries                              ; a1 = the first page, a2 = how many
+        Push    "a1-a4, ip, lr"
+        DCI     &F57FF04F              ; DSB SY
+        BL      ptemu_changed
+        Pull    "a1-a4, ip, pc"
+
 ARM_Analyse
         ; Load hwcap that was saved from the ELF auxiliary vector by the HAL.
         LDR     a2, =__HAL_hwcap
@@ -256,7 +279,12 @@ ARM_Analyse
         STR     a1, [a2, #Proc_Cache_CleanAll]
         STR     a1, [a2, #Proc_Cache_CleanRange]
         STR     a1, [a2, #Proc_Cache_InvalidateRange]
+        ; (5.31-64) the TLB and MMU_Changing* ARMops apply changes made
+        ; to the emulated page tables (c.LinuxC, ptemu_*: nothing unless
+        ; /riscos/page-tables turned them on)
+        ADR     a1, PT_All
         STR     a1, [a2, #Proc_TLB_InvalidateAll]
+        ADR     a1, PT_Entry
         STR     a1, [a2, #Proc_TLB_InvalidateEntry]
 
         ADR     a1, Cache_RangeThreshold_Linux
@@ -299,10 +327,13 @@ ARM_Analyse
 
         ADR     a1, UND_Op
         STR     a1, [a2, #MMU_PCBTrans]
+        ADR     a1, PT_Entries
         STR     a1, [a2, #Proc_MMU_ChangingEntries]
-        STR     a1, [a2, #Proc_MMU_ChangingEntry]
         STR     a1, [a2, #Proc_MMU_ChangingUncachedEntries]
+        ADR     a1, PT_Entry
+        STR     a1, [a2, #Proc_MMU_ChangingEntry]
         STR     a1, [a2, #Proc_MMU_ChangingUncachedEntry]
+        ADR     a1, PT_All
         STR     a1, [a2, #Proc_MMU_ChangingUncached]
         STR     a1, [a2, #Proc_MMU_Changing]
 

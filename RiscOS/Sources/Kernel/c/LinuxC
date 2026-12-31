@@ -144,6 +144,8 @@ static void log_hex(const char *what, uint32_t v) {
 #define MAPK_GONE    16u   // a PMP's records freed as it goes (its area is removed)
 static void map_changed(uint32_t kind);
 static void map_span(const void *start, uint32_t bytes, uint32_t kind);
+void ptemu_appspace(void);                // (5.31-64) page tables, at the end
+void ptemu_da(struct DANode *d);
 struct rlimit { unsigned long rlim_cur, rlim_max; };
 
 int DA_MakeFile(void *base, uint32_t max, const char *name) {
@@ -370,6 +372,9 @@ __value_in_regs struct MMresult do_MoveMemory(uint32_t number, int amount, struc
     if (da->File >= 0) AMBControl_ws[da->File] = (da->Size - 0x8000) / PageSize;
   }
 
+  // (5.31-64) the emulated page tables follow
+  if (da == &AppSpaceDANode) ptemu_appspace(); else ptemu_da(da);
+
   // If free pool requested reinvert amount.
   if (da1 == &FreePoolDANode) amount = -amount;
 
@@ -512,6 +517,7 @@ __value_in_regs struct result do_AMBControlSWI(int reason, int r1, int handle, i
       ix_MESSAGE(2, "AMBControl: reason code flags not handled\n");
       break;
   }
+  if (reason <= 3 || reason == 0x103) ptemu_appspace();
   struct result r = {reason, r1, handle, r3};
   return r;
 }
@@ -562,6 +568,7 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
       munmap(limit, result.limit - limit);
     }
     AplWorkMaxSize = limit;
+    ptemu_appspace();
   }
   return result;
 }
@@ -933,4 +940,173 @@ void do_PMP_Free(struct DANode *da) {
     map_span(da->Base, da->MaxSize, 0);
     map_changed(MAPK_GONE);
   }
+}
+
+/*
+ * (5.31-64) Emulated page tables, phase 1, behind a switch.
+ *
+ * Native RISC OS gives programs its ARM short-descriptor page tables
+ * (OS_ReadSysInfo 6, items 13 L1PT and 14 L2PT); RISC OS on Linux has none
+ * (Linux maps the memory) and gave 0, and a program that edits them
+ * itself walked memory near address 0. Jon Abbott's ADFFS does: it maps a
+ * game's screen at the RISC OS 3 address (&1F88000-&2078000) by copying
+ * the screen area's L2 entries there, and unmaps IOC by clearing L1
+ * entries, then calls the MMU_Changing* or TLB ARMops, as natively.
+ *
+ * With /riscos/page-tables present (read once, at the first item 13/14
+ * read), items 13/14 give fake tables laid out as native ones: an L1PT of
+ * 4096 coarse descriptors and a 4MB L2PT of small-page entries. A page's
+ * "physical address" is its home address: application space (its Wimp
+ * slot file) and the screen's dynamic area (its memory file). Changes a
+ * program makes take effect when it calls the TLB_Invalidate* or
+ * MMU_Changing* ARMops (natively too a change is only certain after
+ * them): the tables are compared with a copy and each changed page in
+ * application space is mapped again (mmap MAP_FIXED of the file page the
+ * entry names) or made inaccessible. Phase 1: access bits are recorded but
+ * every valid page is read/write; only application space follows edits.
+ */
+#define PT_APP_MB    0x200u                   // application space: 512MB
+#define PT_APP_PAGES (PT_APP_MB << 8)
+#define PT_SMALL(pa) (((pa) & ~0xFFFu) | 0x3Eu)  // small page, AP=11, C, B
+
+static int pt_state;                          // 0 not asked, 1 on, -1 off
+static uint32_t *pt_l1, *pt_l2;               // the tables programs see
+static uint32_t *pt_sh1, *pt_sh2;             // as applied (L1 app MBs, L2 app pages)
+
+static bool pt_on(void) {
+  if (pt_state == 0) {
+    int fd = ix_openat(-100 /* AT_FDCWD */, "/riscos/page-tables", 0 /* O_RDONLY */, 0);
+    pt_state = fd >= 0 ? 1 : -1;
+    if (fd >= 0) ix_close(fd);
+  }
+  return pt_state > 0;
+}
+
+static struct DANode *pt_screen_da(void) {
+  for (struct DANode *d = DAList; d; d = d->Link)
+    if (d->Number == 2) return d;
+  return 0;
+}
+
+// the screen area's entries: its pages at their own addresses
+static void pt_da_entries(struct DANode *d) {
+  if (!pt_l2 || !d) return;
+  uint32_t b = (uint32_t)d->Base, n = d->MaxSize >> 12, used = d->Size >> 12;
+  for (uint32_t i = 0; i < n; ++i)
+    pt_l2[(b >> 12) + i] = i < used ? PT_SMALL(b + (i << 12)) : 0;
+}
+
+// application space's entries: the slot's pages at their own addresses;
+// beyond the slot, entries a program set to other pages (the screen's
+// second mapping) are kept and put back (an AMB change maps the whole of
+// application space again), and the rest are empty
+static void pt_put_page(uint32_t a);
+static void pt_app_entries(bool reapply) {
+  if (!pt_l2) return;
+  uint32_t top = MemLimit >> 12;
+  for (uint32_t i = 8; i < PT_APP_PAGES; ++i) {
+    uint32_t e = pt_l2[i];
+    if (i < top) {
+      pt_l2[i] = pt_sh2[i] = PT_SMALL(i << 12);
+    } else if ((e & 2) && (e & ~0xFFFu) != (i << 12)) {
+      pt_sh2[i] = e;
+      if (reapply) pt_put_page(i << 12);
+    } else {
+      pt_l2[i] = pt_sh2[i] = 0;
+    }
+  }
+  if (reapply)
+    for (uint32_t m = 0; m < PT_APP_MB; ++m)
+      if (!(pt_l1[m] & 3))
+        mmap(m << 20, 1u << 20, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
+  if (reapply) map_changed(0);
+}
+
+static bool pt_build(void) {
+  if (pt_l1) return true;
+  void *t = mmap(0, 0x4000 + 0x400000 + 0x4000 + PT_APP_PAGES * 4,
+                 ix_PROT_READ | ix_PROT_WRITE,
+                 ix_MAP_PRIVATE | ix_MAP_ANONYMOUS | ix_MAP_NORESERVE, -1, 0);
+  if ((uint32_t)t >= (uint32_t)-4096) return false;
+  uint32_t *l1 = t, *l2 = (uint32_t *)((char *)t + 0x4000);
+  pt_sh1 = (uint32_t *)((char *)l2 + 0x400000);
+  pt_sh2 = pt_sh1 + 0x1000;
+  for (uint32_t m = 0; m < 0x1000; ++m)
+    l1[m] = (uint32_t)(l2 + (m << 8)) | 1;     // coarse: its 1KB of L2PT
+  for (uint32_t m = 0; m < PT_APP_MB; ++m) pt_sh1[m] = l1[m];
+  pt_l2 = l2;
+  pt_l1 = l1;
+  pt_app_entries(false);
+  pt_da_entries(pt_screen_da());
+  return true;
+}
+
+uint32_t ptemu_osri6(uint32_t item) {
+  if (!pt_on() || !pt_build()) return 0;
+  return item == 13 ? (uint32_t)pt_l1 : (uint32_t)pt_l2;
+}
+
+// where a "physical address" lives: application space's slot file, or
+// the screen area's file
+static int pt_lookup(uint32_t pa, uint32_t *off) {
+  if (pa >= 0x8000 && pa < 0x20000000 && AppSpaceDANode.File >= 0) {
+    *off = pa - 0x8000;
+    return AppSpaceDANode.File;
+  }
+  struct DANode *d = pt_screen_da();
+  if (d && d->File >= 0 && pa - (uint32_t)d->Base < d->MaxSize) {
+    *off = pa - (uint32_t)d->Base;
+    return d->File;
+  }
+  return -1;
+}
+
+static void pt_put_page(uint32_t a) {
+  uint32_t l1 = pt_l1[a >> 20], e = pt_l2[a >> 12], off;
+  int fd = (l1 & 3) && (e & 2) ? pt_lookup(e & ~0xFFFu, &off) : -1;
+  if (fd >= 0)
+    mmap(a, PageSize, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, off);
+  else
+    mmap(a, PageSize, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
+  map_span((void *)a, PageSize, 0);  // (MWC workers: the span)
+}
+
+// TLB_InvalidateEntry, MMU_ChangingEntry/Entries (and Uncached): pages
+// a .. a + n pages; TLB_InvalidateAll, MMU_Changing(Uncached): n = 0
+void ptemu_changed(uint32_t a, uint32_t n) {
+  if (!pt_l1) return;
+  uint32_t lo = 0, hi = PT_APP_PAGES, changed = 0;
+  if (n) {
+    lo = a >> 12;
+    hi = lo + n;
+    if (lo >= PT_APP_PAGES) return;
+    if (hi > PT_APP_PAGES) hi = PT_APP_PAGES;
+  }
+  for (uint32_t m = lo >> 8; m < ((hi + 255) >> 8); ++m)
+    if (pt_l1[m] != pt_sh1[m]) {
+      pt_sh1[m] = pt_l1[m];
+      for (uint32_t i = m << 8; i < (m + 1) << 8; ++i) {
+        pt_sh2[i] = pt_l2[i];
+        if (i >= 8) pt_put_page(i << 12);
+      }
+      changed = 1;
+    }
+  for (uint32_t i = lo < 8 ? 8 : lo; i < hi; ++i)
+    if (pt_l2[i] != pt_sh2[i]) {
+      pt_sh2[i] = pt_l2[i];
+      pt_put_page(i << 12);
+      changed = 1;
+    }
+  if (changed) map_changed(0);
+}
+
+void ptemu_all(void) { ptemu_changed(0, 0); }
+void ptemu_entry(uint32_t a) { ptemu_changed(a, 1); }
+
+// after application space was mapped again (AMBControl, OS_DynamicArea 26)
+void ptemu_appspace(void) { pt_app_entries(true); }
+
+// after a dynamic area changed size
+void ptemu_da(struct DANode *d) {
+  if (pt_l2 && d && d->Number == 2) pt_da_entries(d);
 }

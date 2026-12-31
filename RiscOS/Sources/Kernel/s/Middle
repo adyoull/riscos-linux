@@ -1561,6 +1561,18 @@ ExitNoEthernetAddress
         CMP     r4,#osri6_maxvalue
         LDRLS   r0,[r3,r4,LSL #2]
         MOVHI   r0,#0
+  [ Linux
+        ; (5.31-64) L1PT and L2PT: the emulated page tables, if
+        ; /riscos/page-tables turned them on (c.LinuxC), else 0
+        TEQ     r4,#OSRSI6_L1PT
+        TEQNE   r4,#OSRSI6_L2PT
+        BNE     %FT61
+        Push    "r1-r3, r12, lr"
+        MOV     r0, r4
+        BL      ptemu_osri6
+        Pull    "r1-r3, r12, lr"
+61
+  ]
     [ LongDesc :LAND: ShortDesc
         ; Zero the ShortDesc page table pointers if LongDesc is in use
         TEQ     r4,#OSRSI6_L1PT

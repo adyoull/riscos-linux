@@ -6,6 +6,33 @@ What each RISC OS on Linux ROM build changed. The ROM reports itself as
 one is and what to watch when maintaining it. ROL installs the ROM as the
 `riscos-rom` package.
 
+## 5.31-64 (built 31 Dec 2026)
+
+5.31-63 plus emulated page tables, phase 1, **off unless the file
+/riscos/page-tables exists** (the owner: a switch first, on for everyone
+once Aemulor and other readers are checked). Design:
+claude/rol-page-table-emulation-design-31dec.md (the project).
+
+- **OS_ReadSysInfo 6 items 13 (L1PT) and 14 (L2PT)** give fake tables
+  laid out as native short-descriptor ones (`c/LinuxC`, ptemu_*;
+  `s/Middle`): 4096 coarse L1 entries, a 4MB L2PT of small-page entries.
+  A page's "physical address" is its home address (application space's
+  Wimp slot file, the screen area's file). Without the switch they give
+  0, as before.
+- **The TLB_Invalidate* and MMU_Changing* ARMops apply changes** a program
+  made (`s/Linux` PT_All/PT_Entry/PT_Entries): each changed page in
+  application space is mapped again from the file page its entry names,
+  or made inaccessible (and a whole MB when its L1 entry is cleared).
+  Access bits are recorded, not enforced (phase 2). The tables follow
+  application space (AMBControl, OS_DynamicArea 26, slot size) and the
+  screen area; entries a program pointed elsewhere (ADFFS's second
+  mapping of the screen) are put back after a task swap.
+- Tested in the A72 VM: without the switch, T64 as on 5.31-63; with it,
+  ADFFS 2.88's "Boot floppy" of Lemmings now gets past mapping the screen
+  at &1F88000 and changes to the game's mode, then stops where ADFFS maps
+  the GPU's framestore (GraphicsV 9, then OS_Memory 13), which RISC OS on
+  Linux doesn't answer (the next step).
+
 ## 5.31-63 (built 31 Dec 2026)
 
 5.31-62 plus the changes below, from David Sharp's tests of ADFFS (Jon
