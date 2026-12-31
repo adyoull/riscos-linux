@@ -307,6 +307,13 @@ InitialiseMode ROUT
         MOV     r0, #2
         KSWI    XOS_ReadDynamicArea
         MOVVS   r1, #0                  ; shouldn't happen, but set a safe size just in case
+      [ MEMM_Type = "Linux"
+        ; (5.31-64) a page's "physical" address is its own address on RISC OS
+        ; on Linux (OS_Memory 13, GraphicsV 9): the screen's is the area's base,
+        ; so the GraphicsV 6 addresses the kernel gives and those a program
+        ; makes from GraphicsV 9 (ADFFS's screen banks) are in one space
+        STRVC   r0, [WsPtr, #TrueVideoPhysAddr]
+      ]
         STR     r1, [WsPtr, #TotalScreenSize] ; Ensure TotalScreenSize consistent with DA size
         ; Reinitialise a few more variables which are used by the screen DA handler
         ADD     r1, r0, r1
@@ -849,6 +856,9 @@ ModeChangeSub ROUT
         MOV     r0, #2
         KSWI    XOS_ReadDynamicArea
         STRVC   r1, [WsPtr, #TotalScreenSize]
+      [ MEMM_Type = "Linux"
+        STRVC   r0, [WsPtr, #TrueVideoPhysAddr] ; (5.31-64) as above
+      ]
         ADDVC   r0, r0, r1
         STRVC   r0, [WsPtr, #ScreenEndAddr]
         MOV     r14, #0

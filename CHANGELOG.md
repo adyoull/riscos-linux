@@ -78,6 +78,15 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   (320x256 in 16M colours, game code running), RTSupport's tests still
   pass. The game's picture is still black (being looked at), so RTSupport
   stays out of the ROM for now.
+- **The screen's "physical" address is the screen area's base** on RISC OS
+  on Linux (`s/vdu/vdudriver`, TrueVideoPhysAddr), as OS_Memory 13 and
+  GraphicsV 9 already have it, so the GraphicsV 6 addresses the kernel gives
+  and those a program builds from GraphicsV 9 are in one space. Before, the
+  kernel's were 0-based: ADFFS's blitter showing its screen banks (GraphicsV
+  6 with &38800000 + n x bank size) made rol-fb look &38800000 past the
+  screen and stop drawing. Now (VM, logged) rol-fb gets start &38800000
+  and ADFFS's banks &38800000/&38850500/&388A0A00 in turn at 50 Hz. The
+  game's picture is still black: being looked at.
 
 ## 5.31-63 (built 31 Dec 2026)
 
