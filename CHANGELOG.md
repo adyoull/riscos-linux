@@ -8,7 +8,7 @@ one is and what to watch when maintaining it. ROL installs the ROM as the
 
 ## 5.31-64 (built 31 Dec 2026)
 
-5.31-63 plus emulated page tables, phase 1, **off unless the file
+5.31-63 plus emulated page tables, phases 1 and 2, **off unless the file
 /riscos/page-tables exists** (the owner: a switch first, on for everyone
 once Aemulor and other readers are checked). Design:
 claude/rol-page-table-emulation-design-31dec.md (the project).
@@ -23,7 +23,7 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   made (`s/Linux` PT_All/PT_Entry/PT_Entries): each changed page in
   application space is mapped again from the file page its entry names,
   or made inaccessible (and a whole MB when its L1 entry is cleared).
-  Access bits are recorded, not enforced (phase 2). The tables follow
+  Access bits: phase 2, below. The tables follow
   application space (AMBControl, OS_DynamicArea 26, slot size) and the
   screen area; entries a program pointed elsewhere (ADFFS's second
   mapping of the screen) are put back after a task swap.
@@ -99,9 +99,30 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   copies hold one physical page. The first copy moves when the area
   changes size, so entries copied from it would have named other pages
   after a resize.
-- Lemmings itself shows noise, not its menu: ADFFS's ARM3 JIT protects the
-  game's pages through the page tables to catch their first run and code
-  that changes itself, which phase 1 records but doesn't enforce (phase 2).
+- **Page tables, phase 2: access bits are enforced in application space**
+  (`c/LinuxC`, pt_prot): a page's AP and XN bits become its Linux
+  protection, so ADFFS's ARM3 JIT gets the aborts it asks for (code run
+  for the first time, code that changes itself). RISC OS runs in Linux's
+  user mode, so an access only privileged code may make faults too;
+  NativeSupport 0.61 does it instead. Needs NativeSupport 0.61. Still
+  behind /riscos/page-tables.
+- **A page's entry is kept while the page stays mapped** (pt_app_entries):
+  a slot growing, or another task's slot being freed, no longer resets
+  what a program set. Only a task swap (AMBControl's remaps) and pages new
+  to the slot start afresh, as natively.
+- **GraphicsV 6 sends the screen's own base as the start** for addresses
+  in the GraphicsV 9 framestore (`SocketKVM`): ADFFS gives its
+  framestore's base as the start, so its first bank was shown as offset 0,
+  the game's raw screen memory ("noise").
+- In the A72 VM with the switch on, RTSupport in the ROM and stock ADFFS
+  2.88: Manchester United Europe goes through its title, credits and
+  memory/ARM 3 screens to its language flags; Lemmings shows Krisalis and
+  Psygnosis. Both much slower than on a Pi 4 emulator (Lemmings takes
+  about 2 minutes to its first logo, 3 seconds there): next. With the
+  switch off: the desktop and RTSupport's tests as before, no faults.
+- Known gaps: Linux calls given a protected page return EFAULT; VFP,
+  LDREX, Thumb and LDM/STM ^ accesses to one still abort; IFAR and IFSR
+  aren't set.
 
 ## 5.31-63 (built 31 Dec 2026)
 

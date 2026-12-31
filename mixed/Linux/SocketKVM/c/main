@@ -344,6 +344,14 @@ struct shape_t {
   uint8_t active_y;
 };
 
+/* the screen area's base, fixed once it's made (0: not known yet) */
+static uint32_t screen_base;
+static void find_screen_base(void) {
+  int size, base;
+  if (!screen_base && !_swix(OS_DynamicArea, _INR(0, 1) | _OUTR(2, 3), 2, 2, &size, &base))
+    screen_base = (uint32_t)base;
+}
+
 int Graphics_handler(_kernel_swi_regs *r, void *pw) {
   //eprintf("In GraphicsV %02x %08x\n", gv_id, r->r[4]);
 
@@ -358,6 +366,7 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
       break;
 
     case GraphicsV_FramestoreAddress: {
+      find_screen_base();
       /* (5.31-64) the screen's memory, as a Pi's GPU driver gives its
          framestore: the screen area, whose "physical" address on RISC OS
          on Linux is its own (OS_Memory 13 maps it back to itself). The
@@ -380,27 +389,36 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
       break;
     }
 
-    case GraphicsV_SetDMAAddress:
-      switch (r->r[0]) {
-        case 0: {
-            struct activescreen activescr;
-            activescr.reason= c_activescreen;
-            activescr.address = (r->r[1]);
-            ix_write(socket, &activescr, sizeof(activescr));
-          }
-          break;
-        case 1: {
-            struct startscreen st;
-            st.reason = c_startscreen;
-            st.address = (r->r[1]);
-            ix_write(socket, &st, sizeof(st));
-          }
-          break;
-        default:
-          break;
+    case GraphicsV_SetDMAAddress: {
+      /* The front end shows the screen's memory file from offset
+         active - start. An address from the area's base up (GraphicsV 9's
+         framestore, whose own base a driver like ADFFS's gives as its
+         start) is at its own offset from that base, so the start sent is
+         the base: with the driver's, ADFFS's first bank showed as offset 0,
+         the game's raw screen memory. The kernel's are in the area's first
+         copy, below the base, which moves as the area changes size: only
+         good as a difference from the start it gave. (May be called from
+         interrupts: the base is found beforehand.) */
+      static uint32_t kernel_start, sent_start = 0xFFFFFFFF;
+      uint32_t a = (uint32_t)r->r[1];
+      uint32_t from = screen_base && a >= screen_base ? screen_base : 0;
+      if (r->r[0] == 1 && !from) kernel_start = a;
+      if (!from) from = kernel_start;
+      if (r->r[0] == 1 || (r->r[0] == 0 && from != sent_start)) {
+        struct startscreen st;
+        st.reason = c_startscreen;
+        st.address = sent_start = from;
+        ix_write(socket, &st, sizeof(st));
+      }
+      if (r->r[0] == 0) {
+        struct activescreen activescr;
+        activescr.reason = c_activescreen;
+        activescr.address = a;
+        ix_write(socket, &activescr, sizeof(activescr));
       }
       r->r[4] = 0;
       break;
+    }
 
     case GraphicsV_VetMode: {
       int *v = (int*)r->r[0];
@@ -412,6 +430,7 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
     }
 
     case GraphicsV_SetMode: {
+      find_screen_base();
       int *v = (int*)r->r[0];
       mode.log2bpp = v[1];
       currentX = v[5];

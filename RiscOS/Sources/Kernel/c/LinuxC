@@ -144,7 +144,7 @@ static void log_hex(const char *what, uint32_t v) {
 #define MAPK_GONE    16u   // a PMP's records freed as it goes (its area is removed)
 static void map_changed(uint32_t kind);
 static void map_span(const void *start, uint32_t bytes, uint32_t kind);
-void ptemu_appspace(void);                // (5.31-64) page tables, at the end
+void ptemu_appspace(bool remapped);                // (5.31-64) page tables, at the end
 uint32_t pt_ext_min(struct DANode *d, uint32_t len);
 void ptemu_da(struct DANode *d);
 struct rlimit { unsigned long rlim_cur, rlim_max; };
@@ -376,7 +376,7 @@ __value_in_regs struct MMresult do_MoveMemory(uint32_t number, int amount, struc
   }
 
   // (5.31-64) the emulated page tables follow
-  if (da == &AppSpaceDANode) ptemu_appspace(); else ptemu_da(da);
+  if (da == &AppSpaceDANode) ptemu_appspace(false); else ptemu_da(da);
 
   // If free pool requested reinvert amount.
   if (da1 == &FreePoolDANode) amount = -amount;
@@ -520,7 +520,7 @@ __value_in_regs struct result do_AMBControlSWI(int reason, int r1, int handle, i
       ix_MESSAGE(2, "AMBControl: reason code flags not handled\n");
       break;
   }
-  if (reason <= 3 || reason == 0x103) ptemu_appspace();
+  if (reason <= 3 || reason == 0x103) ptemu_appspace(reason == 0 || reason == 3);
   struct result r = {reason, r1, handle, r3};
   return r;
 }
@@ -571,7 +571,7 @@ __value_in_regs struct AplSpaceLimit_result do_DynArea_AplSpaceLimit(const void 
       munmap(limit, result.limit - limit);
     }
     AplWorkMaxSize = limit;
-    ptemu_appspace();
+    ptemu_appspace(false);
   }
   return result;
 }
@@ -1026,27 +1026,48 @@ static int32_t pt_da_off(struct DANode *d, uint32_t a) {
 // second mapping) are kept and put back (an AMB change maps the whole of
 // application space again), and the rest are empty
 static void pt_put_page(uint32_t a);
-static void pt_app_entries(bool reapply) {
+static uint32_t pt_top = 8;                // the slot's end when last done
+static void pt_app_entries(bool remapped, bool reapply) {
   if (!pt_l2) return;
   uint32_t top = MemLimit >> 12;
+  uint32_t run = 0;                        // first page of a run to map home
   for (uint32_t i = 8; i < PT_APP_PAGES; ++i) {
     uint32_t e = pt_l2[i];
+    bool home = false;
     if (i < top) {
-      pt_l2[i] = pt_sh2[i] = PT_SMALL(i << 12);
+      // a page of the slot keeps its entry while it stays mapped (a
+      // slot growing, another task's slot freed: natively nothing touches
+      // these entries); one mapped again, or new to the slot, starts afresh
+      if (remapped || i >= pt_top) {
+        pt_l2[i] = pt_sh2[i] = PT_SMALL(i << 12);
+        home = !remapped;
+      }
     } else if ((e & 2) && (e & ~0xFFFu) != (i << 12)) {
       pt_sh2[i] = e;
       if (reapply) pt_put_page(i << 12);
     } else {
       pt_l2[i] = pt_sh2[i] = 0;
     }
+    if (reapply && home && !run) run = i;
+    if (run && (!home || i == PT_APP_PAGES - 1)) {
+      uint32_t end = home ? i + 1 : i;
+      if (AppSpaceDANode.File >= 0) {
+        mmap(run << 12, (end - run) << 12, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED,
+             AppSpaceDANode.File, (run << 12) - 0x8000);
+        map_span((void *)(run << 12), (end - run) << 12, 0);
+      }
+      run = 0;
+    }
   }
+  pt_top = top;
   if (reapply)
     for (uint32_t m = 0; m < PT_APP_MB; ++m)
-      if (!(pt_l1[m] & 3))
+      if (!(pt_sh1[m] & 3))
         mmap(m << 20, 1u << 20, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
   if (reapply) map_changed(0);
 }
 
+// (NativeSupport 0.61 finds pt_sh1 and pt_sh2 by this layout)
 static bool pt_build(void) {
   if (pt_l1) return true;
   void *t = mmap(0, 0x4000 + 0x400000 + 0x4000 + PT_APP_PAGES * 4,
@@ -1061,7 +1082,7 @@ static bool pt_build(void) {
   for (uint32_t m = 0; m < PT_APP_MB; ++m) pt_sh1[m] = l1[m];
   pt_l2 = l2;
   pt_l1 = l1;
-  pt_app_entries(false);
+  pt_app_entries(true, false);
   pt_da_entries(pt_screen_da());
   return true;
 }
@@ -1089,11 +1110,22 @@ static int pt_lookup(uint32_t pa, uint32_t *off) {
   return -1;
 }
 
+// (phase 2) user mode's access to a small page, from its AP[2:0] (APX
+// is bit 9): RISC OS runs in Linux's user mode, so this is the page's
+// protection; a privileged access the bits allow faults too, and
+// NativeSupport (0.61) does it (faults.c priv_ldst)
+static int pt_prot(uint32_t e) {
+  uint32_t ap = ((e >> 4) & 3) | ((e >> 7) & 4);
+  int prot = ap == 3 ? MY_PROT
+           : (ap == 2 || ap == 6 || ap == 7) ? (ix_PROT_READ | ix_PROT_EXEC) : ix_PROT_NONE;
+  return e & 1 ? prot & ~ix_PROT_EXEC : prot;       // XN
+}
+
 static void pt_put_page(uint32_t a) {
   uint32_t l1 = pt_l1[a >> 20], e = pt_l2[a >> 12], off;
   int fd = (l1 & 3) && (e & 2) ? pt_lookup(e & ~0xFFFu, &off) : -1;
   if (fd >= 0)
-    mmap(a, PageSize, MY_PROT, ix_MAP_SHARED | ix_MAP_FIXED, fd, off);
+    mmap(a, PageSize, pt_prot(e), ix_MAP_SHARED | ix_MAP_FIXED, fd, off);
   else
     mmap(a, PageSize, ix_PROT_NONE, MY_MAP | ix_MAP_NORESERVE, -1, 0);
   map_span((void *)a, PageSize, 0);  // (MWC workers: the span)
@@ -1141,7 +1173,7 @@ void ptemu_all(void) { ptemu_changed(0, 0); }
 void ptemu_entry(uint32_t a) { ptemu_changed(a, 1); }
 
 // after application space was mapped again (AMBControl, OS_DynamicArea 26)
-void ptemu_appspace(void) { pt_app_entries(true); }
+void ptemu_appspace(bool remapped) { pt_app_entries(remapped, true); }
 
 // after a dynamic area changed size
 static void pt_keep_ext(struct DANode *d);
