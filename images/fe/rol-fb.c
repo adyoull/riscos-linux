@@ -36,6 +36,7 @@
 #include <linux/input.h>
 #include <linux/kd.h>
 #include <poll.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2323,7 +2324,7 @@ diff_span (const unsigned char *a, const unsigned char *b, size_t n, size_t *fir
    or mode (all of it), or the pointer (where it was and where it is).
    ROL_FB_FULL=1 in rol-fb's environment redraws everything every time. */
 static void
-redraw (int force)
+redraw_frame (int force)
 {
   static int last_mx = -1, last_my = -1, last_px = 0, last_py = 0, drawn;
   static int full_always = -1;
@@ -2495,6 +2496,58 @@ redraw (int force)
   static int frames;
   if (frames++ < 3)
     fprintf (stderr, "rol-fb: frame %d drawn (%dx%d at %d,%d)\n", frames, sw, sh, ox, oy);
+}
+
+/* A SIGBUS while a frame is read from RISC OS's screen memory: RISC OS
+   shrank the screen's memory file (ftruncate) under the frame. The frame
+   is dropped (redraw's fstat checks the size again before the next one,
+   which is drawn whole); rol-fb, and with it RISC OS, carries on. A
+   SIGBUS anywhere else (or sent with kill) kills rol-fb as before. */
+static sigjmp_buf screen_jmp;
+static volatile sig_atomic_t screen_reading;
+
+static void
+screen_bus (int sig, siginfo_t *si, void *uc)
+{
+  (void) uc;
+  const unsigned char *a = si->si_addr;
+  if (screen_reading && si->si_code > 0 && a >= pixels && a < pixels + SCREEN_MAX)
+    {
+      screen_reading = 0;
+      siglongjmp (screen_jmp, 1);
+    }
+  /* not ours: the default action, at the same fault (re-executed on
+     return) or raised again for a signal that was sent */
+  signal (sig, SIG_DFL);
+  if (si->si_code <= 0)
+    raise (sig);
+}
+
+static void
+screen_bus_init (void)
+{
+  struct sigaction sa = { 0 };
+  sa.sa_sigaction = screen_bus;
+  sa.sa_flags = SA_SIGINFO;
+  sigemptyset (&sa.sa_mask);
+  if (sigaction (SIGBUS, &sa, NULL))
+    perror ("rol-fb: sigaction SIGBUS");
+}
+
+static void
+redraw (int force)
+{
+  if (sigsetjmp (screen_jmp, 1))
+    {
+      static int told;
+      if (!told++)
+	fprintf (stderr, "rol-fb: screen memory shorter than the mode (frame skipped)\n");
+      mode_changed = 1;		/* the next frame whole: last_src is part copied */
+      return;
+    }
+  screen_reading = 1;
+  redraw_frame (force);
+  screen_reading = 0;
 }
 
 /* --- messages from RISC OS -------------------------------------------- */
@@ -3769,6 +3822,7 @@ main (int argc, char **argv)
   close (sv[1]);
   sock = sv[0];
   riscos_pid = pid;
+  screen_bus_init ();
   /* ahead of RISC OS for the processor (RISC OS itself keeps the normal
      priority, set before this): the pointer, keys and the picture are
      handled at once even while RISC OS is busy. In a VM with two

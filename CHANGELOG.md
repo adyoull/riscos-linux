@@ -45,6 +45,12 @@ ADFFS shouldn't need changing). All of it is in ROL; ADFFS is unchanged.
 - **init: RISC OS's and rol-fb's messages go to a serial console only**:
   with the generic kernel's `console=tty0` they were written to the
   screen's text console, over the start-up and shutdown screens.
+- **rol-fb survives a shrunk screen file** (`redraw`, `screen_bus`): a
+  SIGBUS while a frame is read from RISC OS's screen memory (the file
+  made shorter under it) drops that frame, logged once ("screen memory
+  shorter than the mode"), and the next is drawn whole once the size is
+  right; it killed rol-fb and RISC OS with it (status 135). A SIGBUS
+  anywhere else still ends rol-fb as before.
 - Tried in the A72 VM on 5.31-63: T64 (modes, OS_PlatformFeatures 34,
   OS_MMUControl, the IOC timer, a rotated MSR from SVC leaves USR mode, a
   claimed SWI vector sees *RMLoad's OS_Module, Edit/Draw/Paint start);
