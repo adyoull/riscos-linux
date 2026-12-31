@@ -408,7 +408,18 @@ MyUnthreadV
         LDR     r12, IRQsema
         LDR     r12, [r12]
         LDR     r14, LastKnownIRQsema
+        LDR     r11, [r12, #ISF_CPSR]
         LDR     r12, [r12, #ISF_IRQsema]
+        ; Foreground code interrupted in IRQ mode (SoundDMA's fill for a
+        ; synchronous device called from a callback switches to IRQ mode and
+        ; enables IRQs, its data on the IRQ stack): return_to_foreground would
+        ; flatten the IRQ stack under it, so wait for an IRQ outside it.
+        AND     r11, r11, #M32_bits
+        TEQ     r11, #IRQ32_mode
+        LDREQ   r11, Context
+        ORREQ   r11, r11, r14
+        ORREQS  r11, r11, r12 ; EQ iff IRQ mode, no outer frame, foreground
+        Pull    "pc", EQ
         CMP     r12, #1 ; C clear iff 0
         TEQ     r12, r14 ; Z set iff equal
         Pull    "pc", HI ; must be a nested interrupt - return from vector immediately

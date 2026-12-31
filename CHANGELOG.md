@@ -67,8 +67,17 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   pre-empted routine resumes. Together with c34984f (no MRC CPU check, no
   sparse area there). In the VM with it in the ROM: its Test/test1 and a
   test where a routine pre-empts the foreground 150 times pass, no faults.
-  Not yet put in the ROM: with ADFFS loaded as well, SoundDMA's own
-  RTSupport routine aborts (being looked at).
+- **RTSupport doesn't schedule when the foreground was interrupted in IRQ
+  mode** (`MyUnthreadV`): SoundDMA's fill for a synchronous device (RISC OS
+  on Linux's LinuxAudio calls it from a callback) switches to IRQ mode and
+  enables IRQs with its data on the IRQ stack; an IRQ there looked like one
+  of the foreground, and handing the foreground back flattened the IRQ
+  stack under the fill (abort at SoundDMA +&22C4 once ADFFS had registered
+  its blitter). Routines are now started at the next IRQ outside such a
+  window. In the VM: ADFFS loads, Lemmings' Boot floppy reaches its game
+  (320x256 in 16M colours, game code running), RTSupport's tests still
+  pass. The game's picture is still black (being looked at), so RTSupport
+  stays out of the ROM for now.
 
 ## 5.31-63 (built 31 Dec 2026)
 
