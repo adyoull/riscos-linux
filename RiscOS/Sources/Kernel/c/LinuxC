@@ -1000,11 +1000,15 @@ static void pt_da_entries(struct DANode *d) {
   for (uint32_t i = 0; i < n; ++i)
     pt_l2[(b >> 12) + i] = i < used ? PT_SMALL(b + (i << 12)) : 0;
   // a doubly mapped area (the screen): its first copy, just below Base,
-  // maps the same pages (file offset 0 at Base - Size)
+  // maps the same pages (file offset 0 at Base - Size). A page's
+  // "physical" address is its second copy's, as natively both copies hold
+  // the same physical page: the first copy's addresses move when the area
+  // changes size, so entries a program copied (ADFFS maps the game's screen
+  // from them) would otherwise name other pages after a resize.
   if (d->Flags & DynAreaFlags_DoublyMapped)
     for (uint32_t i = 0; i < n; ++i) {
       uint32_t a = b - d->MaxSize + (i << 12);
-      pt_l2[a >> 12] = a >= b - d->Size ? PT_SMALL(a) : 0;
+      pt_l2[a >> 12] = a >= b - d->Size ? PT_SMALL(b + (a - (b - d->Size))) : 0;
     }
 }
 

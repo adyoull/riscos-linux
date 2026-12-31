@@ -365,11 +365,17 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
          ADFFS does, to map the game's screen. */
       int base, size, flags, max;
       if (_swix(OS_DynamicArea, _INR(0, 1) | _OUTR(2, 5), 2, 2, &size, &base, &flags, &max)) break;
-      /* all of the area's room, as a GPU framestore is bigger than the
-         screen (ADFFS keeps tables after it): OS_Memory 13 makes the room
-         past the screen usable */
-      r->r[0] = base;
-      r->r[1] = max > size ? max : size;
+      /* The upper half of the area's room, apart from the screen memory
+         itself, as a Pi's GPU framestore is apart from the screen area:
+         ADFFS's blitter draws its banks (and keeps tables after them)
+         here, while the game draws in the screen area's own pages, which
+         ADFFS maps at the old screen address. With the area's base, the
+         banks overwrote the game's screen (all black). OS_Memory 13 makes
+         this room usable; rol-fb shows it as an offset into the same
+         memory file (the kernel's screen "physical" address is the base). */
+      if (max <= size) max = size;
+      r->r[0] = base + ((max / 2) & ~0xFFFFF);
+      r->r[1] = max - ((max / 2) & ~0xFFFFF);
       r->r[4] = 0;
       break;
     }

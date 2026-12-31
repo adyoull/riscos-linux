@@ -87,6 +87,21 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   screen and stop drawing. Now (VM, logged) rol-fb gets start &38800000
   and ADFFS's banks &38800000/&38850500/&388A0A00 in turn at 50 Hz. The
   game's picture is still black: being looked at.
+- **GraphicsV 9 gives a framestore apart from the screen memory**
+  (`mixed/Linux/SocketKVM`): the upper half of the screen area's room
+  (base + 32MB here), as a Pi's GPU framestore is apart from the screen
+  area. With the area's base, ADFFS's blitter drew its banks over the
+  game's own screen (the area's pages, which ADFFS maps at the old screen
+  address), all black. Now the blit shows (VM): what Lemmings has in its
+  screen memory reaches the display.
+- **The screen area's first copy gives its pages' second-copy addresses as
+  their "physical" ones** (`c/LinuxC`, pt_da_entries), as natively both
+  copies hold one physical page. The first copy moves when the area
+  changes size, so entries copied from it would have named other pages
+  after a resize.
+- Lemmings itself shows noise, not its menu: ADFFS's ARM3 JIT protects the
+  game's pages through the page tables to catch their first run and code
+  that changes itself, which phase 1 records but doesn't enforce (phase 2).
 
 ## 5.31-63 (built 31 Dec 2026)
 
