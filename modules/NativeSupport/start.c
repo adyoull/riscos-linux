@@ -318,10 +318,29 @@ claim_swi_vector (void)
      interrupt can call a SWI as soon as it's made */
   unsigned *vectors = (unsigned *) RD (get_tls () + 8);
   ns_old_swi_vector = vectors[1];
-  regs v = {{ 0x102, (unsigned) ns_swi_vector }};	/* claim the SWI vector */
+  /* claim the SWI vector; bit 9 (5.31-63, ignored before): the kernel's
+     own SWIs needn't come through here (s.Kernel KSVC). They still go
+     through any module that claims the vector after, as natively. */
+  regs v = {{ 0x302, (unsigned) ns_swi_vector }};
   if (swix_regs (0x69 /* OS_ClaimProcessorVector */, &v))
     return 0;
   return v.r[1] == ns_old_swi_vector;
+}
+
+/* (0.60) The data abort vector, claimed now, early in start-up, so that
+   NativeSupport is the last claimant before the kernel's and later ones
+   (ADFFS) see every abort first: IOC's timer is answered only if an
+   abort comes down to here (faults.c, ioc_from_vector). If the claim
+   can't be made, the timer is answered in the signal handler as before. */
+extern unsigned ns_old_dab_vector;
+static void
+claim_dab_vector (void)
+{
+  regs v = {{ 0x104, (unsigned) ns_dab_vector }};
+  if (swix_regs (0x69 /* OS_ClaimProcessorVector */, &v) || !v.r[1])
+    return;
+  ns_old_dab_vector = v.r[1];
+  dab_claimed = 1;
 }
 
 /* The hardware platform name (OS_ReadSysInfo 9, item 7): RISC OS on a

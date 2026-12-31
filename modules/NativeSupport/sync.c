@@ -315,6 +315,15 @@ leave_module (unsigned base, unsigned len)
   return 0;
 }
 
+/* (0.60) Whether RISC OS is in an abort or undefined instruction
+   handler (the virtual processor's mode): no SWIs may be made then */
+static int
+handler_mode (void)
+{
+  unsigned m = *(volatile unsigned char *) (get_tls () + 13) & 0x1f;
+  return m == 0x17 || m == 0x1b;
+}
+
 /* The current active object: &8000 while a program loaded there runs,
    a module's address while a module (BASIC, say) is the application */
 static unsigned
@@ -385,6 +394,24 @@ sync_patch (unsigned lo, unsigned hi)
     return;
   if (nosyncpatch)
     return;
+  /* (0.60) Code synchronised from an abort or undefined instruction
+     handler (ADFFS's JIT calls the OS_MMUControl cache routines from its
+     own: they come here through the kernel's cacheflush site). Nothing
+     below that makes a SWI may run: done from inside this trap, a SWI
+     reused the interrupted handler's SVC registers and stack, and went
+     through ADFFS's own SWI vector again (Nevryon and SWIV crashed,
+     David Sharp's tests; the peer check found why). In application
+     space it's left as an emulator's would be (its MRS/MSR trap, and are
+     done from the trap); elsewhere (the RMA) it's patched as always. */
+  if (handler_mode ())
+    {
+      ns.sync_handler++;
+      ns_sync_caller = 0;
+      if (hi <= 0x20000000u || in_pmp_area (lo, hi))
+	return;
+      ns.patched_sync += patch_range (lo, hi);
+      return;
+    }
   /* a module being loaded (the kernel synchronises its block), named in
      NativeSupport$Leave */
   if (lo >= 0x20000000u && hi - lo >= 0x38

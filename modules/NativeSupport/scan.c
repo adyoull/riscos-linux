@@ -10,10 +10,29 @@ valid_mode (unsigned m)
 	 || m == 0x1b || m == 0x1f;
 }
 
+/* (0.60) MSR CPSR_c, #i's constant sets a real mode: the 8-bit value
+   rotated right by twice the rotation field. Before 0.60 only the
+   unrotated form was taken, but an assembler may rotate it (extASM
+   writes some: ADFFS's mode changes, David Sharp's tests), and unpatched
+   such an MSR in user mode does nothing at all. Still only values that
+   fit in 8 bits and are a real mode, so data is no likelier to match. */
+static int
+imm_mode (unsigned w)
+{
+  unsigned imm = w & 0xff, rot = ((w >> 8) & 15) * 2;
+  /* a rotated one only if always executed: over HardDisc4 the only
+     words that matched rotated were conditional (data in !Folio,
+     NetSurf and PDriverPS) */
+  if (rot && (w >> 28) != 14)
+    return 0;
+  unsigned v = rot ? (imm >> rot) | (imm << (32 - rot)) : imm;
+  return v <= 0xff && valid_mode (v);
+}
+
 /* An instruction to patch? Only exact encodings (20 bits or more fixed),
    so that data is unlikely to match:
      always executed (condition AL): MRS CPSR/SPSR, MSR CPSR_c (register,
-       or an unrotated constant that sets a real mode), MSR SPSR (register);
+       or a constant that sets a real mode, rotated or not: 0.60), MSR SPSR (register);
      conditional MRS/MSR CPSR: only next to an AL instruction (a table of
        numbers can look like them: 8.9375 as a float is MRSMI r0, CPSR),
        or a few instructions after TEQ pc, pc (the C veneers' test), or
@@ -156,7 +175,7 @@ psr_insn_1 (const unsigned *p, const unsigned *lo, const unsigned *hi)
   else if ((w & 0x0ff0fff0u) == 0x0120f000u)		/* MSR CPSR_c.., Rm */
     cpsr = (w >> 16) & 1;
   else if ((w & 0x0ff0f000u) == 0x0320f000u)		/* MSR CPSR_c.., #i */
-    cpsr = ((w >> 16) & 1) && !(w & 0xf00) && valid_mode (w);
+    cpsr = ((w >> 16) & 1) && imm_mode (w);
   else if ((w & 0x0fff0fffu) == 0x014f0000u)		/* MRS Rd, SPSR */
     spsr = ((w >> 12) & 15) != 15;
   else if ((w & 0x0ff0fff0u) == 0x0160f000u)		/* MSR SPSR_.., Rm */

@@ -205,6 +205,8 @@ ns_fixups_run (void)
 }
 
 static void ill_body (int sig, void *si, void *uc);
+extern void ns_dab_vector (void), ns_dab_return (void);
+static int ioc_from_vector (unsigned *R);
 static void fault_body (int sig, void *si, void *uc);
 
 /* (0.46) An emulated LDM/STM ^ or SWP that stops on a memory fault is a
@@ -379,6 +381,13 @@ ill_body (int sig, void *si, void *uc)
 {
   unsigned *R = UC_REGS (uc);
   unsigned pc = R[15];
+  /* (0.60) the data abort vector's own UDF (header.s): IOC's timer, or
+     on to the previous claimant */
+  if (pc == (unsigned) ns_dab_vector && !(R[16] & CPSR_T))
+    {
+      R[15] = ioc_from_vector (R) ? (unsigned) ns_dab_return : pc + 4;
+      return;
+    }
   if (!(R[16] & CPSR_T))
     {
       unsigned w = *(volatile unsigned *) pc;

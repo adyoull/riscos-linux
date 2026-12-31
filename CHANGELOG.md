@@ -8,6 +8,50 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### NativeSupport 0.60 (cont.), rol-fb and init: what native RISC OS gives ADFFS, a screen's EDID, no log on the screen (31 Dec 2026; riscos-support 1.0.0115-1, with ROM 5.31-63)
+
+David Sharp's tests of Jon Abbott's ADFFS found where RISC OS on Linux
+differs from native RISC OS; an independent peer check verified each
+claim against the code and chose the fix on our side (the owner's rule:
+ADFFS shouldn't need changing). All of it is in ROL; ADFFS is unchanged.
+
+- **No SWIs when code is synchronised from an abort or undefined
+  instruction handler** (`sync.c`, `handler_mode`): ADFFS's JIT calls the
+  OS_MMUControl cache routines from its own handlers, and the patching
+  made SWIs inside the trap, reusing the interrupted handler's SVC
+  registers and going through ADFFS's SWI vector again (the likely cause
+  of David's Nevryon and SWIV crashes). In application space such code is
+  left to trap; the RMA is patched as always. Counted in `*NativeSupport`.
+- **`MSR CPSR_c, #i` with a rotated constant is patched** when it's always
+  executed and sets a real mode (`scan.c`, `imm_mode`): an assembler may
+  rotate it (extASM), and unpatched it does nothing in user mode. Over
+  HardDisc4 this matches no new words (the only rotated matches were
+  conditional data in !Folio, NetSurf and PDriverPS, still left).
+- **IOC's timer from the data abort vector** (`header.s` ns_dab_vector,
+  `faults.c` ioc_from_vector): NativeSupport claims the vector as it
+  starts, so it's the last claimant before the kernel's, and answers
+  timer 0 only for an abort that comes down to it. Before, the timer was
+  answered before RISC OS saw the abort, so ADFFS's own IOC handler never
+  ran; AcornSSL's timer reads still work with ADFFS loaded.
+- **The SWI vector is claimed with bit 9** (ROM 5.31-63; ignored by older
+  ROMs): the kernel's own SWIs needn't come through NativeSupport, but do
+  go through any module that claims the vector after it, as natively
+  (ADFFS sees *GO, *RMLoad and running a file).
+- **rol-fb: a screen that names no preferred mode** gets its biggest at
+  the rate nearest 60 Hz, not the first in Linux's list (Norman Lawrence's
+  Lenovo on a RockPro64: 1920x1080 at 120 Hz, HDMI sound silent).
+- **rol-fb logs the screen's EDID** once: maker, name, its own mode, and
+  whether it takes sound over HDMI (`rol-fb: screen: ...`).
+- **init: RISC OS's and rol-fb's messages go to a serial console only**:
+  with the generic kernel's `console=tty0` they were written to the
+  screen's text console, over the start-up and shutdown screens.
+- Tried in the A72 VM on 5.31-63: T64 (modes, OS_PlatformFeatures 34,
+  OS_MMUControl, the IOC timer, a rotated MSR from SVC leaves USR mode, a
+  claimed SWI vector sees *RMLoad's OS_Module, Edit/Draw/Paint start);
+  ADFFS 2.88: a floppy image opens on a double-click. Lemmings' "Boot
+  floppy" still stops: ADFFS walks the page tables (OS_ReadSysInfo 6 gives
+  no L2PT on ROL), the remaining big piece. Not yet on a Pi.
+
 ### NativeSupport 0.60: ADFFS's floppy images open from the desktop (30 Dec 2026)
 
 Double-clicking a floppy image with ADFFS loaded hung the desktop. Jon

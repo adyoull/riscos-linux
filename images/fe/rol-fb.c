@@ -320,6 +320,113 @@ static int have_cur_mode;
    second (Chris Gransden's Dev Kit; RISC3D's handoff of 18 Nov 2026). A
    VM's resize (UTM) is a hotplug event: Linux itself asks the host then. */
 static int drm_pick_probe (struct drm_mode_modeinfo *mode, uint32_t *conn_id, uint32_t *crtc_id, int probe);
+/* (riscos-support 1.0.0115-1) What the screen's EDID says, logged once
+   for each screen: its maker and name, whether it names a preferred mode,
+   and whether it takes sound over HDMI (its CEA extension's basic audio
+   flag and audio data blocks), so that a report of silent HDMI sound or
+   an odd mode says at once what the screen offered. Linux reads the EDID;
+   this only reads Linux's copy (the connector's EDID property). */
+static void
+edid_log (uint32_t conn)
+{
+  uint32_t pid[64];
+  uint64_t pval[64];
+  struct drm_mode_obj_get_properties op;
+  memset (&op, 0, sizeof op);
+  op.obj_id = conn;
+  op.obj_type = DRM_MODE_OBJECT_CONNECTOR;
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op) || !op.count_props)
+    return;
+  if (op.count_props > 64)
+    op.count_props = 64;
+  op.props_ptr = (uintptr_t) pid;
+  op.prop_values_ptr = (uintptr_t) pval;
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_OBJ_GETPROPERTIES, &op))
+    return;
+  uint32_t blob = 0;
+  for (uint32_t i = 0; i < op.count_props && !blob; i++)
+    {
+      struct drm_mode_get_property gp;
+      memset (&gp, 0, sizeof gp);
+      gp.prop_id = pid[i];
+      if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPERTY, &gp) == 0
+	  && strcmp (gp.name, "EDID") == 0)
+	blob = (uint32_t) pval[i];
+    }
+  if (!blob)
+    {
+      fprintf (stderr, "rol-fb: screen: no EDID (Linux couldn't read one)\n");
+      return;
+    }
+  static unsigned char e[1024];
+  struct drm_mode_get_blob gb;
+  memset (&gb, 0, sizeof gb);
+  gb.blob_id = blob;
+  gb.length = sizeof e;
+  gb.data = (uintptr_t) e;
+  if (ioctl (drm_fd, DRM_IOCTL_MODE_GETPROPBLOB, &gb) || gb.length < 128)
+    return;
+  unsigned len = gb.length > sizeof e ? sizeof e : gb.length;
+  char maker[4] = { (char) ('@' + ((e[8] >> 2) & 31)),
+		    (char) ('@' + (((e[8] & 3) << 3) | (e[9] >> 5))),
+		    (char) ('@' + (e[9] & 31)), 0 };
+  char name[14] = "";
+  for (int d = 0; d < 4; d++)
+    {
+      const unsigned char *b = e + 54 + 18 * d;
+      if (b[0] == 0 && b[1] == 0 && b[3] == 0xfc)
+	{
+	  int n = 0;
+	  while (n < 13 && b[5 + n] != 0x0a && b[5 + n] >= 32)
+	    {
+	      name[n] = (char) b[5 + n];
+	      n++;
+	    }
+	  while (n > 0 && name[n - 1] == ' ')
+	    n--;
+	  name[n] = 0;
+	}
+    }
+  /* the first detailed timing: the preferred mode (EDID 1.3 and later) */
+  unsigned pclk = (e[54] | e[55] << 8) * 10;	/* kHz */
+  unsigned hact = e[56] | (e[58] & 0xf0) << 4, hbl = e[57] | (e[58] & 0x0f) << 8;
+  unsigned vact = e[59] | (e[61] & 0xf0) << 4, vbl = e[60] | (e[61] & 0x0f) << 8;
+  unsigned hz = (pclk && hact + hbl && vact + vbl)
+		? (unsigned) ((pclk * 1000ull + (hact + hbl) * (vact + vbl) / 2)
+			      / ((hact + hbl) * (vact + vbl))) : 0;
+  /* the CEA extension (tag 2): basic audio (byte 3 bit 6) and its audio
+     data blocks (tag 1: 3 bytes each, format in bits 3-6, channels - 1 in
+     bits 0-2 of the first) */
+  int cea = 0, basic = 0, lpcm_ch = 0, other = 0;
+  for (unsigned x = 128; x + 128 <= len; x += 128)
+    if (e[x] == 2)
+      {
+	cea = 1;
+	basic |= (e[x + 3] >> 6) & 1;
+	unsigned end = e[x + 2];
+	for (unsigned i = x + 4; end >= 4 && i < x + end && i < x + 127; )
+	  {
+	    unsigned tag = e[i] >> 5, n = e[i] & 31;
+	    if (tag == 1)
+	      for (unsigned k = i + 1; k + 2 <= i + n; k += 3)
+		{
+		  unsigned fmt = (e[k] >> 3) & 15, ch = (e[k] & 7) + 1;
+		  if (fmt == 1 && (int) ch > lpcm_ch)
+		    lpcm_ch = ch;
+		  else if (fmt != 1)
+		    other++;
+		}
+	    i += n + 1;
+	  }
+      }
+  fprintf (stderr, "rol-fb: screen: %s %s, EDID %u bytes, its own mode %ux%u %u Hz; sound: %s",
+	   maker, name[0] ? name : "(no name)", len, hact, vact, hz,
+	   !cea ? "none (no CEA extension: DVI-style)" : basic || lpcm_ch ? "yes" : "none listed");
+  if (lpcm_ch)
+    fprintf (stderr, " (PCM, up to %d channels%s)", lpcm_ch, other ? ", and compressed formats" : "");
+  fprintf (stderr, "\n");
+}
+
 
 static int
 drm_pick (struct drm_mode_modeinfo *mode, uint32_t *conn_id, uint32_t *crtc_id)
@@ -364,18 +471,39 @@ drm_pick_probe (struct drm_mode_modeinfo *mode, uint32_t *conn_id, uint32_t *crt
       c.count_props = 0;
       if (ioctl (drm_fd, DRM_IOCTL_MODE_GETCONNECTOR, &c))
 	continue;
-      int best = 0;
+      int best = -1;
       for (uint32_t m = 0; m < c.count_modes; m++)
 	if (modes[m].type & DRM_MODE_TYPE_PREFERRED)
 	  {
 	    best = m;
 	    break;
 	  }
+      /* (riscos-support 1.0.0115-1) none preferred: the biggest, at the
+	 rate nearest 60 Hz. Before, the first in Linux's list, which can
+	 be a fast one: Norman Lawrence's Lenovo on a RockPro64 marked none,
+	 and got 1920x1080 at 120 Hz, at which its HDMI sound was silent
+	 (Pis and NUCs give it 60 Hz) */
+      if (best < 0)
+	{
+	  best = 0;
+	  for (uint32_t m = 1; m < c.count_modes; m++)
+	    {
+	      unsigned a = modes[m].hdisplay * modes[m].vdisplay;
+	      unsigned b = modes[best].hdisplay * modes[best].vdisplay;
+	      int dm = (int) modes[m].vrefresh - 60, db = (int) modes[best].vrefresh - 60;
+	      if (dm < 0) dm = -dm;
+	      if (db < 0) db = -db;
+	      if (a > b || (a == b && (dm < db || (dm == db && modes[m].vrefresh < modes[best].vrefresh))))
+		best = m;
+	    }
+	}
       *mode = modes[best];
       /* (said once, and again only when it changes: this is asked often) */
       static uint32_t said_conn, said_w, said_h;
       int say_it = conns[i] != said_conn || modes[best].hdisplay != said_w
 		   || modes[best].vdisplay != said_h;
+      if (say_it)
+	edid_log (conns[i]);
       if (say_it)
 	fprintf (stderr, "rol-fb: connector %u (type %u-%u): %u modes, using %ux%u %u Hz%s\n",
 		 conns[i], c.connector_type, c.connector_type_id, c.count_modes,

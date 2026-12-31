@@ -2,8 +2,9 @@
    Part of native.c (included there; not compiled on its own). */
 /* ------------------------------------------------------------------------
    Faults: the IOC timer, the lite PMP's abort handlers, DFAR and DFSR */
+static unsigned dab_claimed;	/* (0.60) the data abort vector claimed */
 static int
-emulate_ioc (unsigned *R, unsigned addr)
+emulate_ioc_r (unsigned *R, unsigned addr, int banked)
 {
   static unsigned latched;
   if (addr < 0x03200000u || addr >= 0x03201000u || (R[16] & CPSR_T)
@@ -14,7 +15,7 @@ emulate_ioc (unsigned *R, unsigned addr)
     return 0;
   unsigned rd = (insn >> 12) & 15, rn = (insn >> 16) & 15, off = insn & 0xfff;
   unsigned a = R[rn] + ((insn & (1u << 23)) ? off : -off);
-  if (rd == 15 || rn == 15 || a != addr)
+  if (rd == 15 || rn == 15 || a != addr || (banked && (rd >= 13 || rn >= 13)))
     return 0;
   unsigned reg = a & 0xff;
   if (!(insn & (1u << 20)))
@@ -32,6 +33,33 @@ emulate_ioc (unsigned *R, unsigned addr)
     R[rd] = reg == 0x40 ? (latched & 0xff) : reg == 0x44 ? (latched >> 8) & 0xff : 0;
   R[15] += 4;
   ns.ioc++;
+  return 1;
+}
+
+static int
+emulate_ioc (unsigned *R, unsigned addr)
+{
+  return emulate_ioc_r (R, addr, 0);
+}
+
+/* (0.60) From the data abort vector (header.s, ns_dab_vector), when the
+   abort has come down the chain to NativeSupport: in ABT mode, lr = the
+   aborting instruction + 8, r0-r12 the aborted code's (r13 and r14 are
+   ABT's own, so an access through them isn't taken). 1 if it was IOC's
+   timer: done, and lr set for the return to the next instruction. */
+static int
+ioc_from_vector (unsigned *R)
+{
+  unsigned T[17];
+  for (int i = 0; i < 17; i++)
+    T[i] = R[i];
+  T[15] = R[14] - 8;
+  T[16] = R[16] & ~CPSR_T;
+  if (!emulate_ioc_r (T, ns.last_dfar, 1))
+    return 0;
+  for (int i = 0; i < 13; i++)
+    R[i] = T[i];
+  R[14] -= 4;
   return 1;
 }
 
@@ -170,7 +198,7 @@ fault_body (int sig, void *si, void *uc)
       pfault_sig = sig;
       return;
     }
-  if (emulate_ioc (R, addr))
+  if (!dab_claimed && emulate_ioc (R, addr))
     return;
   /* The port's mode switches all end: strb r1, [r0, #13] (the new mode
      byte); ...; tst r1, #&220; strne r0, [r0, -r0] (T or E: stop); msr

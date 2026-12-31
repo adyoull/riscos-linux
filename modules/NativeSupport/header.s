@@ -401,6 +401,24 @@ ns_old_swi_vector:
 ns_movs_pc_lr:
 	.word	0
 
+@ (0.60) The data abort vector (OS_ClaimProcessorVector 4), claimed as
+@ NativeSupport starts, so that it's the last claimant before the
+@ kernel's: ABT mode, lr = the aborting instruction + 8, the aborted
+@ code's r0-r12. The UDF traps; ill_body (modes.c) answers an access to
+@ IOC's timer (emulate_ioc) and sends it to ns_dab_return, or anything
+@ else on to the previous claimant. Before 0.60 the timer was answered
+@ before RISC OS saw the abort at all, so a program that had claimed the
+@ vector itself (ADFFS, for its games' IOC) never saw those aborts.
+	.global	ns_dab_vector, ns_dab_return, ns_old_dab_vector
+ns_dab_vector:
+	.word	0xe7f0abf1			@ UDF #&ABF1
+	ldr	pc, ns_old_dab_vector
+ns_dab_return:
+	ldr	pc, ns_movs_pc_lr		@ MOVS pc, lr (ABT's SPSR); lr set
+						@ to the next instruction in C
+ns_old_dab_vector:
+	.word	0
+
 @ int probe_call (int (*fn) (void *), void *arg): fn (arg), or 0 if it
 @ faulted. The fault handler sends a fault in this module's code, while
 @ probe_sp is set, to probe_recover (a signal handler's own memory accesses

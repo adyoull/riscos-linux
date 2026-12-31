@@ -385,7 +385,11 @@ mod_init (const char *tail, int instance, void *pw)
   ok = ok && set_handler (SIGSEGV_, fault_handler, &ns.old_segv);
   ok = ok && set_handler (SIGBUS_, fault_handler, &ns.old_bus);
   dbg ("fault-sigflags", ns.old_ill.flags, ns.old_segv.flags, ns.old_bus.flags);
-  if (!ok || !claim_swi_vector ())
+  if (ok && claim_swi_vector ())
+    claim_dab_vector ();
+  else
+    ok = 0;
+  if (!ok)
     {
       /* (nothing patched yet: put the handlers back) */
       if (ns.old_ill.restorer)
@@ -937,6 +941,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Dynamic areas below 512MB found valid (OS_Memory 24, Service_ValidateAddress): ", ns.lowda);
   line_out ("Application space limit reads answered (OS_DynamicArea 26, 0): ", ns.aplread);
   line_out ("26-bit code synchronised, left for Aemulor (traps): ", ns.sync_emul);
+  line_out ("Code synchronised from an abort or undefined instruction handler (no SWIs): ", ns.sync_handler);
   line_out ("PMP (lite) SWIs: ", ns.pmp_swis);
   line_out ("PMP operations: ", ns.kpmp_ops);
   line_out ("Reporter SWIs ignored: ", ns.reports);

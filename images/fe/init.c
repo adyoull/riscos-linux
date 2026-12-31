@@ -62,6 +62,10 @@ console_init (void)
   if (n <= 0)
     return;
   cb[n] = 0;
+  /* no serial port of the default name: nowhere, unless the command line
+     names a serial console (below) */
+  if (access (ROL_CONSOLE, F_OK) != 0)
+    console_dev[0] = 0;
   int forced = 0;
   for (char *w = strtok (cb, " \t\r\n"); w; w = strtok (NULL, " \t\r\n"))
     {
@@ -71,7 +75,13 @@ console_init (void)
 	  name = w + 12;
 	  forced = 1;
 	}
+      /* (riscos-support 1.0.0115-1) a serial console only: console=tty0
+	 or tty1 (a screen's text console: the generic kernel's built-in
+	 command line has only console=tty0) made RISC OS's and rol-fb's
+	 messages ("rol-fb: mode 1920x1080, 32 bpp...") land on the screen,
+	 over the start-up and shutdown screens */
       else if (!forced && !strncmp (w, "console=tty", 11)
+	       && !(w[11] >= '0' && w[11] <= '9')
 	       && access (ROL_CONSOLE, F_OK) != 0)
 	name = w + 8;
       if (name)
