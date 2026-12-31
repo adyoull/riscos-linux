@@ -230,12 +230,20 @@ _kernel_oserror *module_Initialise(const char *cmd_tail, int podule_base, void *
   }
   if (!e)
   {
-    /* Check CPU architecture version - SYS mode first available in v4 */
-    uint32_t ID;
-    __asm("MRC p15,0,ID,c0,c0,0");
-    if ((ID & 0xF000) == 0 /* pre-ARM7 */ ||
-        ((ID & 0xF000) == 0x7000 /* ARM7 */ && (ID & 0x800000) == 0 /* ARM7 v3 not v4T */ ))
-      e = mess_MakeError(ErrorNumber_RTSupport_BadOS, 0);
+    /* Check CPU architecture version - SYS mode first available in v4.
+       Not on a kernel with no physical pages (RISC OS on Linux: ARMv7 or
+       later, and its kernel starts this module before anything can answer
+       an MRC there) */
+    uint32_t flags = 0;
+    _swix(OS_PlatformFeatures, _IN(0) | _OUT(0), 0, &flags);
+    if (!(flags & (1u << 22) /* CPUFlag_NoPhysicalPages */))
+    {
+      uint32_t ID;
+      __asm("MRC p15,0,ID,c0,c0,0");
+      if ((ID & 0xF000) == 0 /* pre-ARM7 */ ||
+          ((ID & 0xF000) == 0x7000 /* ARM7 */ && (ID & 0x800000) == 0 /* ARM7 v3 not v4T */ ))
+        e = mess_MakeError(ErrorNumber_RTSupport_BadOS, 0);
+    }
   }
   if (!e)
   {
@@ -290,6 +298,11 @@ _kernel_oserror *module_Initialise(const char *cmd_tail, int podule_base, void *
     int ver;
     e = _swix(OS_Module,_INR(0,2) | _OUT(6),20,0,-1,&ver);
     static_UseSparseArea = (ver >= 0x51500);
+    /* not on RISC OS on Linux (no physical pages: no sparse areas,
+       OS_DynamicArea 9 isn't there) */
+    uint32_t pflags = 0;
+    _swix(OS_PlatformFeatures, _IN(0) | _OUT(0), 0, &pflags);
+    if (pflags & (1u << 22) /* CPUFlag_NoPhysicalPages */) static_UseSparseArea = 0;
   }
   if (!e)
   {
