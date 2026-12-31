@@ -339,6 +339,23 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
       r->r[4] = 8;
       break;
 
+    case GraphicsV_FramestoreAddress: {
+      /* (5.31-64) the screen's memory, as a Pi's GPU driver gives its
+         framestore: the screen area, whose "physical" address on RISC OS
+         on Linux is its own (OS_Memory 13 maps it back to itself). The
+         kernel doesn't ask (DisplayFeatures has no separate framestore);
+         ADFFS does, to map the game's screen. */
+      int base, size, flags, max;
+      if (_swix(OS_DynamicArea, _INR(0, 1) | _OUTR(2, 5), 2, 2, &size, &base, &flags, &max)) break;
+      /* all of the area's room, as a GPU framestore is bigger than the
+         screen (ADFFS keeps tables after it): OS_Memory 13 makes the room
+         past the screen usable */
+      r->r[0] = base;
+      r->r[1] = max > size ? max : size;
+      r->r[4] = 0;
+      break;
+    }
+
     case GraphicsV_SetDMAAddress:
       switch (r->r[0]) {
         case 0: {

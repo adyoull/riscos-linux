@@ -25,6 +25,7 @@
         IMPORT  ptemu_all
         IMPORT  ptemu_entry
         IMPORT  ptemu_changed
+        IMPORT  ptemu_mapio
         IMPORT  __HAL_hwcap
         IMPORT  __HAL_rampages
         IMPORT  __HAL_cacheinfo

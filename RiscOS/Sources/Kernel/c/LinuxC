@@ -970,6 +970,8 @@ void do_PMP_Free(struct DANode *da) {
 #define PT_SMALL(pa) (((pa) & ~0xFFFu) | 0x3Eu)  // small page, AP=11, C, B
 
 static int pt_state;                          // 0 not asked, 1 on, -1 off
+static struct DANode *pt_ext_da;              // OS_Memory 13 made its file longer
+static uint32_t pt_ext_len;
 static uint32_t *pt_l1, *pt_l2;               // the tables programs see
 static uint32_t *pt_sh1, *pt_sh2;             // as applied (L1 app MBs, L2 app pages)
 
@@ -994,6 +996,22 @@ static void pt_da_entries(struct DANode *d) {
   uint32_t b = (uint32_t)d->Base, n = d->MaxSize >> 12, used = d->Size >> 12;
   for (uint32_t i = 0; i < n; ++i)
     pt_l2[(b >> 12) + i] = i < used ? PT_SMALL(b + (i << 12)) : 0;
+  // a doubly mapped area (the screen): its first copy, just below Base,
+  // maps the same pages (file offset 0 at Base - Size)
+  if (d->Flags & DynAreaFlags_DoublyMapped)
+    for (uint32_t i = 0; i < n; ++i) {
+      uint32_t a = b - d->MaxSize + (i << 12);
+      pt_l2[a >> 12] = a >= b - d->Size ? PT_SMALL(a) : 0;
+    }
+}
+
+// a dynamic area's file offset for address a, or -1
+static int32_t pt_da_off(struct DANode *d, uint32_t a) {
+  uint32_t b = (uint32_t)d->Base;
+  if (a - b < d->MaxSize) return (int32_t)(a - b);
+  if ((d->Flags & DynAreaFlags_DoublyMapped) && a < b && b - a <= d->Size)
+    return (int32_t)(a - (b - d->Size));
+  return -1;
 }
 
 // application space's entries: the slot's pages at their own addresses;
@@ -1054,9 +1072,12 @@ static int pt_lookup(uint32_t pa, uint32_t *off) {
     return AppSpaceDANode.File;
   }
   struct DANode *d = pt_screen_da();
-  if (d && d->File >= 0 && pa - (uint32_t)d->Base < d->MaxSize) {
-    *off = pa - (uint32_t)d->Base;
-    return d->File;
+  if (d && d->File >= 0) {
+    int32_t o = pt_da_off(d, pa);
+    if (o >= 0) {
+      *off = (uint32_t)o;
+      return d->File;
+    }
   }
   return -1;
 }
@@ -1107,6 +1128,36 @@ void ptemu_entry(uint32_t a) { ptemu_changed(a, 1); }
 void ptemu_appspace(void) { pt_app_entries(true); }
 
 // after a dynamic area changed size
+static void pt_keep_ext(struct DANode *d);
 void ptemu_da(struct DANode *d) {
+  pt_keep_ext(d);
   if (pt_l2 && d && d->Number == 2) pt_da_entries(d);
+}
+
+// OS_Memory 13 (s.MemInfo): "physical" pa (a page's own address) mapped
+// in: pa itself if [pa, pa + size) lies in application space or in a
+// dynamic area, else 0
+uint32_t ptemu_mapio(uint32_t pa, uint32_t size) {
+  if (!size || pa + size < pa) return 0;
+  if (pa >= 0x8000 && pa + size <= AplWorkMaxSize) return pa;
+  for (struct DANode *d = DAList; d; d = d->Link)
+    if (pt_da_off(d, pa) >= 0 && pt_da_off(d, pa + size - 1) >= 0
+        && pt_da_off(d, pa + size - 1) - pt_da_off(d, pa) == (int32_t)(size - 1)) {
+      // room past the area's size (a framestore's past the screen): its
+      // file made that long, and kept so as the area changes size
+      uint32_t end = (uint32_t)pt_da_off(d, pa + size - 1) + 1;
+      if (d->File >= 0 && end > d->Size && end > get_file_size(d->File)) {
+        ix_ftruncate(d->File, end);
+        pt_ext_da = d;
+        pt_ext_len = end;
+      }
+      return pa;
+    }
+  return 0;
+}
+
+// after an area changed size: room OS_Memory 13 gave out stays usable
+static void pt_keep_ext(struct DANode *d) {
+  if (d == pt_ext_da && d->File >= 0 && get_file_size(d->File) < pt_ext_len)
+    ix_ftruncate(d->File, pt_ext_len);
 }

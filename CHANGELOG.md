@@ -27,11 +27,21 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   application space (AMBControl, OS_DynamicArea 26, slot size) and the
   screen area; entries a program pointed elsewhere (ADFFS's second
   mapping of the screen) are put back after a task swap.
-- Tested in the A72 VM: without the switch, T64 as on 5.31-63; with it,
-  ADFFS 2.88's "Boot floppy" of Lemmings now gets past mapping the screen
-  at &1F88000 and changes to the game's mode, then stops where ADFFS maps
-  the GPU's framestore (GraphicsV 9, then OS_Memory 13), which RISC OS on
-  Linux doesn't answer (the next step).
+- **GraphicsV 9 (FramestoreAddress)** is answered by SocketKVM, as a Pi's
+  GPU driver does: the screen area's base and all its room (`OS_DynamicArea
+  2`: 64MB here), the first part being the screen. The kernel doesn't ask
+  (DisplayFeatures has no separate framestore); ADFFS does.
+- **OS_Memory 13 (map in IO)** works on RISC OS on Linux (`s/MemInfo`,
+  `ptemu_mapio`): a "physical" address is a page's own address, so it
+  comes back as given if it lies in application space or a dynamic area
+  (either copy of a doubly mapped one); room past an area's size is made
+  usable (its file lengthened, and kept so when the area changes size).
+  Before, reason 13 was an unknown reason.
+- Tested in the A72 VM: without the switch, T64 as on 5.31-63. GraphicsV 9
+  and OS_Memory 13 give the screen (GVT test). With the switch, ADFFS
+  2.88's "Boot floppy" of Lemmings gets past mapping the screen at
+  &1F88000, its game mode and its framestore tables; then RISC OS on Linux
+  ends with a bus error (status 135) not yet traced.
 
 ## 5.31-63 (built 31 Dec 2026)
 
