@@ -45,13 +45,8 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   and grow again there gave rol-fb, reading the screen, a bus error, which
   ended RISC OS (status 135).
 - Tested in the A72 VM: without the switch, T64 as on 5.31-63 (with VSync
-  on). GraphicsV 9
-  and OS_Memory 13 give the screen (GVT test). With the switch, ADFFS
-  2.88's "Boot floppy" of Lemmings gets past mapping the screen at
-  &1F88000, its game mode and its framestore tables and runs, no longer
-  ending RISC OS; the game doesn't draw yet (it waits, apparently for
-  ADFFS's blitter, which natively runs from RTSupport, which RISC OS on
-  Linux doesn't have).
+  on). GraphicsV 9 and OS_Memory 13 give the screen (GVT test). With it:
+  below, phase 2.
 - **OS_Release (and other frees of the kernel's small blocks) from IRQ
   mode no longer change r14_irq** (`s/ChangeDyn`): Claim/FreeChocolateBlock
   turned IRQs off with `SEI IRQ32_mode`, which on RISC OS on Linux (where
@@ -59,25 +54,15 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   scratch register there. Now `SEI ,lr,r4` (IRQs off, mode kept), as CPSID
   does on ARMv6 and later. Found through RTSupport, whose scheduler calls
   OS_Release in IRQ mode and relies on r14_irq afterwards.
-- **RTSupport works on RISC OS on Linux** (source only; still not in the
-  ROM, Components keeps it HDR): the kernel there saves r14_svc and
+- **RTSupport is in the ROM and works on RISC OS on Linux** (last in
+  `Components/ROOL/Linux`, so that the places of the others, by which
+  *Unplug settings are kept, don't change): the kernel there saves r14_svc and
   SPSR_svc below each IRQ frame, so RTSupport now finds the frame past
   them (`ISFExtra`, 8 when OS_PlatformFeatures says no physical pages,
   else 0), copies them with the frame, and restores them when a
   pre-empted routine resumes. Together with c34984f (no MRC CPU check, no
   sparse area there). In the VM with it in the ROM: its Test/test1 and a
   test where a routine pre-empts the foreground 150 times pass, no faults.
-- **RTSupport doesn't schedule when the foreground was interrupted in IRQ
-  mode** (`MyUnthreadV`): SoundDMA's fill for a synchronous device (RISC OS
-  on Linux's LinuxAudio calls it from a callback) switches to IRQ mode and
-  enables IRQs with its data on the IRQ stack; an IRQ there looked like one
-  of the foreground, and handing the foreground back flattened the IRQ
-  stack under the fill (abort at SoundDMA +&22C4 once ADFFS had registered
-  its blitter). Routines are now started at the next IRQ outside such a
-  window. In the VM: ADFFS loads, Lemmings' Boot floppy reaches its game
-  (320x256 in 16M colours, game code running), RTSupport's tests still
-  pass. The game's picture is still black (being looked at), so RTSupport
-  stays out of the ROM for now.
 - **The screen's "physical" address is the screen area's base** on RISC OS
   on Linux (`s/vdu/vdudriver`, TrueVideoPhysAddr), as OS_Memory 13 and
   GraphicsV 9 already have it, so the GraphicsV 6 addresses the kernel gives
@@ -85,8 +70,7 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   kernel's were 0-based: ADFFS's blitter showing its screen banks (GraphicsV
   6 with &38800000 + n x bank size) made rol-fb look &38800000 past the
   screen and stop drawing. Now (VM, logged) rol-fb gets start &38800000
-  and ADFFS's banks &38800000/&38850500/&388A0A00 in turn at 50 Hz. The
-  game's picture is still black: being looked at.
+  and ADFFS's banks &38800000/&38850500/&388A0A00 in turn at 50 Hz.
 - **GraphicsV 9 gives a framestore apart from the screen memory**
   (`mixed/Linux/SocketKVM`): the upper half of the screen area's room
   (base + 32MB here), as a Pi's GPU framestore is apart from the screen
@@ -123,16 +107,17 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   done again afterwards. ADFFS's IRQ handler looks at whether its generated
   code was interrupted.
 - **RTSupport leaves the foreground alone while it has data on the IRQ
-  stack** (`s/scheduler`, MyUnthreadV; replaces the IRQ mode test above):
-  SoundDMA's fill goes into SVC mode to oversample, so the mode didn't
-  tell, and the stack was flattened under it: about one start of ADFFS in
-  30 stopped with an abort at SoundDMA +&237C. With a delay put in that
+  stack** (`s/scheduler`, MyUnthreadV): SoundDMA's fill for a synchronous
+  device (LinuxAudio calls it from a callback) has its data there with IRQs
+  on, in IRQ mode and, to oversample, in SVC mode. RTSupport flattened the
+  stack under it; a first check, of the mode, left about one start of ADFFS
+  in 30 stopping with an abort at SoundDMA +&237C. With a delay put in that
   code for a test, the old check failed 3 starts of 3 and this one none.
 - In the A72 VM with the switch on, RTSupport in the ROM and stock ADFFS
-  2.88: Lemmings goes through its logos to its menu, which scrolls;
-  Manchester United Europe to its language flags. Not played yet, and not
-  yet on a Pi. With the switch off: the desktop, RTSupport's tests and T64
-  as before.
+  2.88: Lemmings' level 1 plays, with sound, at about a third of full speed
+  there; Manchester United Europe gets to its language flags, slowly, and
+  can stop at its title. Not yet on a Pi. With the
+  switch off: the desktop, RTSupport's tests, T64 and timings as before.
 - Known gaps: Linux calls given a protected page return EFAULT; VFP,
   LDREX, Thumb and LDM/STM ^ accesses to one still abort; IFAR and IFSR
   aren't set.

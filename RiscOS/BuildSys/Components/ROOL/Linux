@@ -107,7 +107,6 @@ PipeFS
 RAMFSFiler
 ResourceFiler
 ROMFonts
-RTSupport             -type HDR
 RTC -type HDR
 ScreenBlanker
 ScrSaver              -options SCRSAVERAPP=No
@@ -194,6 +193,9 @@ UnSqzAIF
 ZeroPain
 LinuxCryptRandom
 # InetRes -options TYPE=EmergencyUtils
+# the last module, as *Unplug settings go by a module's place in the ROM and
+# this one came in 5.31-64; HeroNames is text, and ends the modules
+RTSupport
 HeroNames
 
 ## some libraries and bits (enabled as in IOMD32 since 2023)
