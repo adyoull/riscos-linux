@@ -10,8 +10,7 @@ one is and what to watch when maintaining it. ROL installs the ROM as the
 
 5.31-63 plus emulated page tables, phases 1 and 2, **off unless the file
 /riscos/page-tables exists** (the owner: a switch first, on for everyone
-once Aemulor and other readers are checked). Design:
-claude/rol-page-table-emulation-design-31dec.md (the project).
+once Aemulor and other readers are checked).
 
 - **OS_ReadSysInfo 6 items 13 (L1PT) and 14 (L2PT)** give fake tables
   laid out as native short-descriptor ones (`c/LinuxC`, ptemu_*;
@@ -139,6 +138,8 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
 - Known gaps: Linux calls given a protected page return EFAULT; VFP,
   LDREX, Thumb and LDM/STM ^ accesses to one still abort; IFAR and IFSR
   aren't set.
+- Published with riscos-support 1.0.0115-1 on 1 January 2027 (the ROM says 31 Dec 2026).
+  ROM sha256 289c5e31832489d286fc2d8331dfc91a83b267ceb0a20b7f434115ad64e5f678.
 
 ## 5.31-63 (built 31 Dec 2026)
 
