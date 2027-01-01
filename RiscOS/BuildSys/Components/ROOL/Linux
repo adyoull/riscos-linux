@@ -43,7 +43,7 @@ Podule                -type HDR
 
 # Kernel is first module in ROM seen as the UtilityModule
 HAL_Linux             -options ADDRESS=0x20800000 ADDRESS_RW=0x20804000
-Kernel                -at 0x20810000 -options ASFLAGS="-PD \"CMOS_Override SETS \\\"= FileLangCMOS,197,LanguageCMOS,1\\\"\""
+Kernel                -at 0x20810000 -options ASFLAGS="-PD \"CMOS_Override SETS \\\"= FileLangCMOS,197,LanguageCMOS,1,CDROMFSCMOS,&C0\\\"\""
 # (as IOMD32 since 2023: TerritoryManager is C, so the shared C library
 # comes first)
 SharedRISC_OSLib
@@ -182,20 +182,20 @@ SaveAs
 Scale
 Gadgets
 ##
-## CDFS
+## CDFS: at the end
 ##
-# CDFSDriver
-# ATAPI
-# CDFS
-# CDFSFiler
-#
 UnSqzAIF
 ZeroPain
 LinuxCryptRandom
 # InetRes -options TYPE=EmergencyUtils
-# the last module, as *Unplug settings go by a module's place in the ROM and
-# this one came in 5.31-64; HeroNames is text, and ends the modules
+# the last modules, as *Unplug settings go by a module's place in the ROM and
+# these came in 5.31-64; HeroNames is text, and ends the modules
 RTSupport
+# CDFS as a native Pi's ROM has it, but for CDFSSoftSCSI (drives on SCSI:
+# SCSILinux has no CD drives yet)
+CDFSDriver
+CDFS
+CDFSFiler             -options ASFLAGS="-PD \"CheckForDrive SETL {TRUE}\""
 HeroNames
 
 ## some libraries and bits (enabled as in IOMD32 since 2023)
