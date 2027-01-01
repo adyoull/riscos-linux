@@ -24,7 +24,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"NativeSupport"
-help:	.asciz	"NativeSupport\t0.61 (31 Dec 2026) RISC OS for Linux, native"
+help:	.asciz	"NativeSupport\t0.62 (1 Jan 2027) RISC OS for Linux, native"
 	.align	2
 commands:
 	.asciz	"NativeSupport"
@@ -574,6 +574,191 @@ ns_swis_common:
 	ldr	r3, scr_r3
 	ldr	pc, scr_vec
 ns_swis_tmpl_end:
+
+@ Privileged instructions without a trap (0.62): a busy MSR CPSR or SPSR,
+@ MRS of SPSR, MRC of DFAR or DFSR, or MOVS/SUBS pc, lr outside the ROM
+@ becomes a branch to a veneer in the RMA stubs (fastpsr.c), and that jumps
+@ to a 7-word stub in two pages before the SWI stubs' (held back by the HAL
+@ in the same way, so the words here aren't shared with an interrupt's):
+@   str  Rm, fp_val        @ (or a nop)
+@   str  lr, fp_lr
+@   bl   fp_<what>         @ lr = the next word
+@   DCD  the instruction after, a, b, the veneer's fallback
+@ All of them end in the port's own SetCPSR_Restart (s.PVOps), which takes
+@ an interrupt that arrived meanwhile, if the PSR lets it, and loads
+@ {r0-r3, ip, pc} from r2 down: here the words below, not a stack, as r13
+@ may not be one. The HAL finishes that routine when an interrupt arrives
+@ in it. What can't be done here (USR mode, SYS mode's SPSR, a mode there
+@ isn't, a return to Thumb code) goes to the fallback, the site's own UDF,
+@ with everything as it was.
+@ From FP_ENTER on: r0 = the vcpu, r1 = its CPSR byte, r3 = the flags,
+@ ip = the current mode's bank.
+	.global	ns_fp_tmpl, ns_fp_code, ns_fp_vmode, ns_fp_restart, ns_fp_lr, ns_fp_val
+	.global	ns_fp_cpsr, ns_fp_cpsri, ns_fp_spsr, ns_fp_spsri, ns_fp_mrs, ns_fp_load, ns_fp_movs, ns_fp_tmpl_end
+	.macro	FP_ENTER
+	str	r0, fp_r0
+	str	r1, fp_r1
+	str	r2, fp_r2
+	str	r3, fp_r3
+	str	ip, fp_ip
+	mrs	r3, APSR
+	str	r3, fp_fl
+	mrc	p15, 0, r0, c13, c0, 3
+	ldrb	r1, [r0, #13]
+	ldr	r2, [lr]
+	str	r2, fp_pc
+	ldr	r2, ns_fp_vmode
+	and	ip, r1, #31
+	cmp	ip, #0x10
+	beq	fp_fall
+	ldrb	ip, [r2, ip]
+	add	ip, r0, ip
+	.endm
+	.macro	FP_NOTSYS
+	and	r2, r1, #31
+	cmp	r2, #0x1f
+	beq	fp_fall
+	.endm
+	.balign	4
+ns_fp_tmpl:
+ns_fp_vmode:	.word	0
+ns_fp_restart:	.word	0
+ns_fp_lr:	.word	0
+ns_fp_val:	.word	0
+fp_fl:	.word	0
+fp_modes: .word	0x888f0000		@ the modes there are, by number
+fp_r0:	.word	0
+fp_r1:	.word	0
+fp_r2:	.word	0
+fp_r3:	.word	0
+fp_ip:	.word	0
+fp_pc:	.word	0
+fp_end:
+ns_fp_code:
+ns_fp_cpsri:				@ MSR CPSR_<b>, #a
+	FP_ENTER
+	ldr	r1, [lr, #4]
+	b	1f
+ns_fp_cpsr:				@ MSR CPSR_<b>, Rm
+	FP_ENTER
+	ldr	r1, ns_fp_val
+1:	ldr	r2, [lr, #8]			@ the flags it sets
+	bic	r3, r3, r2
+	and	r2, r2, r1
+	orr	r3, r3, r2
+	and	r1, r1, #0xdf
+	str	sp, [ip]
+	ldr	r2, ns_fp_lr
+	str	r2, [ip, #4]
+fp_mode:				@ to mode r1, flags r3, at fp_pc
+	and	ip, r1, #31
+	ldr	r2, fp_modes
+	mov	r2, r2, lsr ip
+	tst	r2, #1
+	beq	fp_fall
+	ldr	r2, ns_fp_vmode
+	ldrb	ip, [r2, ip]
+	add	ip, r0, ip
+	ldr	sp, [ip]
+	ldr	lr, [ip, #4]
+	strb	r1, [r0, #13]
+	adr	r2, fp_end
+	ldr	pc, ns_fp_restart
+ns_fp_movs:				@ SUBS pc, lr, #a (MOVS: 0)
+	FP_ENTER
+	FP_NOTSYS
+	str	sp, [ip]
+	ldr	r2, ns_fp_lr
+	str	r2, [ip, #4]
+	ldr	r1, [lr, #4]
+	sub	r2, r2, r1
+	bic	r2, r2, #3
+	str	r2, fp_pc
+	ldr	r1, [ip, #8]
+	tst	r1, #0x220			@ E or T
+	bne	fp_fall
+	mov	r3, r1
+	and	r1, r1, #0xdf
+	b	fp_mode
+ns_fp_spsri:				@ MSR SPSR, #a, the bits b
+	FP_ENTER
+	ldr	r2, [lr, #4]
+	str	r2, ns_fp_val
+	b	1f
+ns_fp_spsr:				@ MSR SPSR, Rm, the bits b
+	FP_ENTER
+1:	FP_NOTSYS
+	ldr	r2, [lr, #8]
+	ldr	r0, ns_fp_val
+	and	r0, r0, r2
+	str	r0, ns_fp_val
+	ldr	r0, [ip, #8]
+	bic	r0, r0, r2
+	ldr	r2, ns_fp_val
+	orr	r0, r0, r2
+	str	r0, [ip, #8]
+	mrc	p15, 0, r0, c13, c0, 3
+	b	fp_same
+ns_fp_mrs:				@ MRS Ra, SPSR
+	FP_ENTER
+	FP_NOTSYS
+	ldr	r2, [ip, #8]
+	b	fp_setrd
+ns_fp_load:				@ Ra = the word at b
+	FP_ENTER
+	ldr	r2, [lr, #8]
+	ldr	r2, [r2]
+fp_setrd:
+	ldr	ip, [lr, #4]
+	cmp	ip, #14
+	streq	r2, ns_fp_lr
+	beq	fp_same
+	cmp	ip, #12
+	streq	r2, fp_ip
+	beq	fp_same
+	subs	ip, ip, #4
+	blo	2f
+	add	pc, pc, ip, lsl #3
+	nop
+	mov	r4, r2
+	b	fp_same
+	mov	r5, r2
+	b	fp_same
+	mov	r6, r2
+	b	fp_same
+	mov	r7, r2
+	b	fp_same
+	mov	r8, r2
+	b	fp_same
+	mov	r9, r2
+	b	fp_same
+	mov	r10, r2
+	b	fp_same
+	mov	r11, r2
+	b	fp_same
+2:	adr	r0, fp_ip			@ (ip is 4 less: fp_r0 is 4 words back)
+	str	r2, [r0, ip, lsl #2]
+	mrc	p15, 0, r0, c13, c0, 3
+	b	fp_same
+fp_fall:				@ to the fallback, all as it was
+	ldr	r2, [lr, #12]
+	str	r2, fp_pc
+	ldrb	r1, [r0, #13]
+	ldr	r3, fp_fl
+@ On, in the same mode (r1). The mode's r13 and r14 go into its bank: an
+@ interrupt that arrived meanwhile, with I clear, is taken by
+@ SetCPSR_Restart, which doesn't store them.
+fp_same:
+	and	ip, r1, #31
+	ldr	r2, ns_fp_vmode
+	ldrb	ip, [r2, ip]
+	add	ip, r0, ip
+	str	sp, [ip]
+	ldr	lr, ns_fp_lr
+	str	lr, [ip, #4]
+	adr	r2, fp_end
+	ldr	pc, ns_fp_restart
+ns_fp_tmpl_end:
 
 @ The fast SWI entry's handler while SWI stubs are on (copied into the
 @ area's first page, so interrupts are held back here too): counts the

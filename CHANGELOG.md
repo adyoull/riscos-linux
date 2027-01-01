@@ -8,6 +8,35 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### NativeSupport 0.62: ADFFS's abort handler without signals (1 Jan 2027; with ROM 5.31-64)
+
+Only with the page tables on (/riscos/page-tables).
+
+- **Busy privileged instructions outside the ROM are done without a trap**
+  (`fastpsr.c`, `header.s` ns_fp_tmpl): MSR of CPSR or SPSR, MRS of SPSR,
+  MRC of DFAR, DFSR, IFAR or IFSR, MOVS and SUBS pc, lr. ADFFS's abort
+  handler runs about ten for each abort and each was a signal. After 32
+  (64 for those not in the table) at one place it becomes a branch to a
+  veneer in the RMA stubs, and that goes to a stub in two pages before the
+  SWI stubs, where the HAL holds interrupts back; all of them end in the
+  port's SetCPSR_Restart, which takes an interrupt that's waiting. What a
+  stub can't do (USR mode, SYS mode's SPSR, a return to Thumb code) still
+  traps, as do LDM and STM with ^ and the ROM's own. `*NativeSupport`
+  counts them.
+- Two faults of the first version, found in review: an interrupt arriving
+  in a stub with interrupts on lost the mode's r13 and r14, and one
+  arriving on the way to the trap could be left waiting.
+- Tested against the emulation (the ROM's own routine at the end of both):
+  398,020 random cases, 76,139 with an interrupt arriving midway, all the
+  same. In the A72 VM with ADFFS 2.89: Lemmings' clock runs at 48% of real
+  time (33% before; 100% natively, on Pi4Emu), Manchester United Europe's
+  black gap is 25 to 30 seconds (none natively). With the page tables off:
+  the desktop, RTSupport's tests and T64 as before.
+- **Open**: Lemmings stopped twice as a level started, RISC OS asleep, in
+  about the first dozen runs, with the version that had those two faults.
+  Not seen in about 24 runs since, nor in 12 more of that version, so the
+  cause isn't known.
+
 ### NativeSupport 0.61: ADFFS's games run (31 Dec 2026; with ROM 5.31-64)
 
 - **A patched MRS or MSR outside the ROM describes itself** (`sites.c`,

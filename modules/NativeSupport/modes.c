@@ -255,15 +255,11 @@ p_stub_copy (void *a)
   return ok;
 }
 
-static void
-copy_trapped (unsigned pc, unsigned orig)
+/* an instruction with no entry in the table trapped at pc: 1 every
+   COPY_AFTER times */
+static int
+hot_pc (unsigned pc)
 {
-  if (pc < 0x8000u || pc >= 0x20000000u || (orig & 0xffff0fffu) != 0xe10f0000u)
-    return;
-  /* only low stubs (the HAL hides those); once they're used up, one made
-     for the same place before still does */
-  if (nlow == ~0u || (stubs && branch_to (pc, (unsigned) stubs, 14)))
-    return;
   /* two places for each: a newcomer wears the quieter one down before it
      takes it, so that sites which share them don't just reset each other */
   unsigned i = ((pc >> 2) * 2654435761u >> 23) * 2;
@@ -273,21 +269,34 @@ copy_trapped (unsigned pc, unsigned orig)
       if (copy_hot[i].n)
 	{
 	  copy_hot[i].n--;
-	  return;
+	  return 0;
 	}
       copy_hot[i].pc = pc;
     }
   else
     i += copy_hot[i].pc != pc;
-  if (++copy_hot[i].n >= COPY_AFTER)
+  if (++copy_hot[i].n < COPY_AFTER)
+    return 0;
+  copy_hot[i].n = 0;			/* (again, if it's written anew) */
+  return 1;
+}
+
+static void
+copy_trapped (unsigned pc, unsigned orig)
+{
+  if (pc < 0x8000u || pc >= 0x20000000u || (orig & 0xffff0fffu) != 0xe10f0000u)
+    return;
+  /* only low stubs (the HAL hides those); once they're used up, one made
+     for the same place before still does */
+  if (nlow == ~0u || (stubs && branch_to (pc, (unsigned) stubs, 14)))
+    return;
+  if (hot_pc (pc))
     {
-      copy_hot[i].n = 0;		/* (again, if it's written anew) */
       struct pargs a = { 0, orig, pc, 0 };
       probe_call (p_stub_copy, &a);
     }
 }
 
-static unsigned *pe_l2;			/* (faults.c: the page tables are on) */
 static void ill_body (int sig, void *si, void *uc);
 extern void ns_dab_vector (void), ns_dab_return (void);
 static int ioc_from_vector (unsigned *R);
@@ -542,6 +551,13 @@ ill_body (int sig, void *si, void *uc)
 	      struct pargs a = { 0, 0, k, pc };
 	      probe_call (p_stub_hot, &a);
 	    }
+	  /* (0.62) the other forms (again every 32: code written anew) */
+	  if (!(site_hits[2 * k] % STUB_AFTER) && s->addr == pc && fp_ok (pc)
+	      && *(volatile unsigned *) pc == w)
+	    {
+	      struct pargs a = { 0, s->orig, pc, w };
+	      probe_call (p_fp_make, &a);
+	    }
 	}
       if (pe_l2 && s && (s < sites || s >= sites + SITES_MAX))
 	copy_trapped (pc, s->orig);
@@ -712,6 +728,12 @@ ill_body (int sig, void *si, void *uc)
 	    {
 	      dbg ("priv", pc, w, R[13]);
 	      ns.emul_priv++;
+	      /* (0.62) a busy one: fastpsr.c */
+	      if (fp_ok (pc) && hot_pc (pc))
+		{
+		  struct pargs a = { 0, w, pc, (w & 0x0fffffffu) | 0xe0000000u };
+		  probe_call (p_fp_make, &a);
+		}
 	      return;
 	    }
 	  if (abort_instead (w, pf, si, uc))

@@ -52,6 +52,7 @@ swis_blk_set (unsigned lo, unsigned hi)
     rom_writable (sw.blk, sw.blk + 12, 0);
 }
 
+static void fp_init (unsigned a);
 static void
 swis_init (void)
 {
@@ -77,14 +78,16 @@ swis_init (void)
 	  continue;
 	}
       run += 4;
-      if (run >= SWIS_PAGES * SWIS_PAGE && !(a & (SWIS_PAGE - 1)))
+      if (run >= (SWIS_FP + SWIS_PAGES) * SWIS_PAGE && !(a & (SWIS_PAGE - 1)))
 	{
 	  area = a;
 	  break;
 	}
     }
-  if (!area || !rom_writable (area, area + SWIS_PAGES * SWIS_PAGE, 1))
+  if (!area || !rom_writable (area, area + (SWIS_FP + SWIS_PAGES) * SWIS_PAGE, 1))
     return;
+  unsigned fp = area;
+  area += SWIS_FP * SWIS_PAGE;
   sw.table = rma_claim (SWIS_TABLE * 8);
   sw.queue = rma_claim (66 * 4);
   sw.site = rma_claim (SWIS_MAX * 4);
@@ -119,7 +122,8 @@ swis_init (void)
   *(unsigned *) (hk + (ns_swih_queue - ns_swih_tmpl)) = (unsigned) sw.queue;
   *(unsigned *) (hk + (ns_swih_rom - ns_swih_tmpl)) = ns.swi_handler;
   cacheflush (sw.area, sw.area + SWIS_PAGES * SWIS_PAGE);
-  swis_blk_set (sw.area, sw.area + SWIS_HELD * SWIS_PAGE);
+  fp_init (fp);
+  swis_blk_set (fp, sw.area + SWIS_HELD * SWIS_PAGE);
   ns_swis_area = sw.area;		/* (header.s: swis_fixlr) */
   sw.state = 0;
 }
@@ -1006,6 +1010,7 @@ mod_command (int index, const char *tail, int argc)
   line_out ("Aborts passed to handlers: ", ns.aborts);
   line_out ("Privileged accesses to protected pages done: ", ns.priv_ldst);
   line_out ("MRS in generated code made stubs: ", ns.stubbed_copies);
+  line_out ("Other privileged instructions made stubs: ", ns.fp_made);
   line_out ("  tries with no room for another: ", ns.copies_full);
   line_out ("IOC timer reads: ", ns.ioc);
   line_out ("Faults in emulations (failed): ", ns.probe_faults);

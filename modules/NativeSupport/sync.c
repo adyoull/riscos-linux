@@ -149,6 +149,8 @@ elf_patch (const struct elfimg *e)
 #define SWIS_PAGES	20u
 #define SWIS_HELD	15u		/* the hook's page and the pairs: where
 					   the ROM holds interrupts back */
+#define SWIS_FP		2u		/* (0.62) and two pages before them, held
+					   back too: fastpsr.c */
 #define SWIS_FIRST	0x100u
 #define SWIS_STUB0	0xc0u
 #define SWIS_PER_PAGE	((0xfc0u - SWIS_STUB0) / 16)
@@ -758,6 +760,11 @@ orig_word (unsigned a, unsigned w, unsigned lo, unsigned hi, unsigned *orig)
       if (off < nstub * 4 && !(off % 28))
 	{
 	  const unsigned *st = (const unsigned *) to;
+	  if (fp_veneer (st, a))		/* (0.62: fastpsr.c) */
+	    {
+	      *orig = (w & 0xf0000000u) | (st[4] & 0x0fffffffu);
+	      return 1;
+	    }
 	  if ((st[0] & 0xffff0fffu) == 0xee1d0f70u
 	      && st[6] == branch_to ((unsigned) (st + 6), a + 4, 14))
 	    {
