@@ -346,10 +346,14 @@ struct shape_t {
 
 /* the screen area's base, fixed once it's made (0: not known yet) */
 static uint32_t screen_base;
+/* GraphicsV 9's framestore, from here to the end of the area's room */
+static uint32_t frame_base;
 static void find_screen_base(void) {
-  int size, base;
-  if (!screen_base && !_swix(OS_DynamicArea, _INR(0, 1) | _OUTR(2, 3), 2, 2, &size, &base))
+  int size, base, flags, max;
+  if (!screen_base && !_swix(OS_DynamicArea, _INR(0, 1) | _OUTR(2, 5), 2, 2, &size, &base, &flags, &max)) {
+    frame_base = (uint32_t)base + (((uint32_t)max / 2) & ~0xFFFFFu);
     screen_base = (uint32_t)base;
+  }
 }
 
 int Graphics_handler(_kernel_swi_regs *r, void *pw) {
@@ -391,17 +395,17 @@ int Graphics_handler(_kernel_swi_regs *r, void *pw) {
 
     case GraphicsV_SetDMAAddress: {
       /* The front end shows the screen's memory file from offset
-         active - start. An address from the area's base up (GraphicsV 9's
-         framestore, whose own base a driver like ADFFS's gives as its
-         start) is at its own offset from that base, so the start sent is
-         the base: with the driver's, ADFFS's first bank showed as offset 0,
-         the game's raw screen memory. The kernel's are in the area's first
-         copy, below the base, which moves as the area changes size: only
-         good as a difference from the start it gave. (May be called from
+         active - start. An address in GraphicsV 9's framestore (whose
+         own base a program like ADFFS gives as its start) is at its own
+         offset from the area's base, so the start sent is that base: with the driver's, ADFFS's first bank showed as offset 0,
+         the game's raw screen memory. The kernel's are only good as a
+         difference from the start it gave: they may start below the area's
+         base and run past it (screen memory grown without a mode change,
+         then another bank shown). (May be called from
          interrupts: the base is found beforehand.) */
       static uint32_t kernel_start, sent_start = 0xFFFFFFFF;
       uint32_t a = (uint32_t)r->r[1];
-      uint32_t from = screen_base && a >= screen_base ? screen_base : 0;
+      uint32_t from = screen_base && a >= frame_base ? screen_base : 0;
       if (r->r[0] == 1 && !from) kernel_start = a;
       if (!from) from = kernel_start;
       if (r->r[0] == 1 || (r->r[0] == 0 && from != sent_start)) {

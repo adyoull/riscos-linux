@@ -114,6 +114,10 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   in the GraphicsV 9 framestore (`SocketKVM`): ADFFS gives its
   framestore's base as the start, so its first bank was shown as offset 0,
   the game's raw screen memory ("noise").
+  Only for addresses in that framestore: a screen bank past the area's base
+  (screen memory grown without a mode change, then OS_Byte 113) is the
+  kernel's and shows as before (found in review; tested with a second bank
+  in the VM: wrong bank shown before, right now).
 - In the A72 VM with the switch on, RTSupport in the ROM and stock ADFFS
   2.88: Manchester United Europe goes through its title, credits and
   memory/ARM 3 screens to its language flags; Lemmings shows Krisalis and
