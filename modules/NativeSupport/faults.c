@@ -191,6 +191,7 @@ fault_dump (unsigned *R, unsigned addr)
    read as the kernel keeps them (OS_ReadSysInfo 6 items 13, 14). */
 static unsigned *pe_l1, *pe_l2;	/* (as last applied: see pe_init) */
 static unsigned pe_lo, pe_n;	/* what's open now */
+static unsigned pe_bad;		/* the page that stopped an access over two */
 
 static void
 pe_init (void)
@@ -243,7 +244,11 @@ pe_open (unsigned a, unsigned n, int wr)
     {
       unsigned ap = pe_ap (p);
       if (ap == ~0u || !(ap & 3) || (wr && (ap & 4)))
-	return 0;
+	{
+	  if (p != lo)
+	    pe_bad = p;
+	  return 0;
+	}
       if (p == hi)
 	break;
     }
@@ -489,6 +494,11 @@ fault_body (int sig, void *si, void *uc)
   int code = SI_CODE (si);
   if (probe_sp && R[15] >= self_lo && R[15] < self_hi)
     {
+      /* one of ours to a page only privileged code may use (a
+	 synchronisation patching a page a program protected), and not from
+	 priv_ldst itself: done, or the rest of the range went unpatched */
+      if (sig == SIGSEGV_ && code == 2 && !pe_n && priv_ldst (R, addr))
+	return;
       /* in an emulation (probe_call): it fails */
       R[15] = (unsigned) probe_recover;
       R[16] &= ~CPSR_T;
@@ -500,8 +510,11 @@ fault_body (int sig, void *si, void *uc)
     }
   if (!dab_claimed && emulate_ioc (R, addr))
     return;
+  pe_bad = 0;
   if (sig == SIGSEGV_ && code == 2 && priv_ldst (R, addr))
     return;
+  if (pe_bad)				/* the first page was all right: the */
+    SI_ADDR (si) = addr = pe_bad;	/* abort is the second one's */
   /* The port's mode switches all end: strb r1, [r0, #13] (the new mode
      byte); ...; tst r1, #&220; strne r0, [r0, -r0] (T or E: stop); msr
      CPSR_fs, r3; ldmdb r2, {r0-r3, ip, pc}. A return to Thumb code (an

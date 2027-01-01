@@ -30,6 +30,16 @@ include them.
   like one isn't changed.
 - **MSR CPSR after a negative-offset LDR isn't taken for a literal**
   (`scan.c`, literal_word).
+- **A stub's own undefined instruction never becomes a stub** (`scan.c`,
+  stub_hot; from 0.60, found in review): a busy `MSR CPSR` that its stub
+  couldn't do made stubs leading to stubs until their 64KB was full, and
+  no other code got one. Simulated with the real code: 60,000 traps filled
+  it after 1,170 stubs; now one stub.
+- **Code in a protected page is patched with the rest of its range**
+  (`faults.c`), and an access over two pages aborts with the address of
+  the page that refused it (both only with the page tables on).
+- **A copied MRS/MSR given a condition by the program** still works
+  (`sites.c`, site_at). One changed from CPSR to SPSR still doesn't.
 - In the A72 VM: see ROM 5.31-64's changelog for the games. With the page
   tables off: desktop normal, no faults, RTSupport's tests and T64 pass,
   speed as 0.60 (MRS/MSR 114-117 cs against 111-117 for the same test

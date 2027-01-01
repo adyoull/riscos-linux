@@ -830,6 +830,11 @@ stub_hot (struct site *s, unsigned pc)
   unsigned *p = (unsigned *) pc;
   if (s->addr != pc || s->kind != KIND_PSR || in_rom (p) || pc < 0x20000000u)
     return 0;
+  /* (not a stub's own UDF, the way out for what it can't do: that became
+     a branch to another stub, whose UDF did the same, until the stubs'
+     memory was full; 0.60) */
+  if (stubs && pc - (unsigned) stubs < STUBS_SIZE)
+    return 0;
   unsigned u = *p;
   *p = s->orig;
   int ok = (s->orig & 0x0fff0fffu) == 0x010f0000u ? mrs_stub (p) : msr_stub (p);

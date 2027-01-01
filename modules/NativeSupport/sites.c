@@ -160,9 +160,12 @@ site_find (unsigned addr, unsigned orig)
 static struct site *
 site_at (unsigned pc, unsigned w)
 {
-  unsigned orig = psr_of_udf (w);
+  /* (a program may have given its copy a condition: it trapped with it) */
+  unsigned cond = w & 0xf0000000u;
+  unsigned orig = cond != 0xf0000000u ? psr_of_udf ((w & 0x0fffffffu) | 0xe0000000u) : 0;
   if (orig)
     {
+      orig = (orig & 0x0fffffffu) | cond;
       /* made here: its entry (for the counts, and a stub once it's busy);
 	 a copy, changed or not: just the instruction */
       static struct site copy;
