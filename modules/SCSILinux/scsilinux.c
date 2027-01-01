@@ -28,6 +28,14 @@
    every disc then too): Service_ShutDown, which comes after those,
    cancels them.
 
+   (0.04) CD, DVD and Blu-ray drives: rol-usbd lists them in
+   /riscos/mediactl/optical and gives each a process, which runs the SCSI
+   commands we send it on the connection (see its cd_serve); the data go
+   through a memory file. Every command is the drive's own business, so
+   CDFS (through ROM 5.31-64's CDFSSoftSCSI) reads and plays discs, and
+   programs that burn them can. We wait for the answer in short sleeps,
+   with interrupts on, until the time the caller gave is up, or Escape.
+
    Copyright (c) 2026 Andrew Youll. MIT licence (see LICENSE). */
 
 #include "cmodule.h"
@@ -52,6 +60,11 @@
 #define NR_connect	283
 #define NR_send		289
 #define NR_recvmsg	297
+#define NR_poll		168
+#define NR_recv		291
+#define OS_ReadMonotonicTime	0x42
+#define MSG_DONTWAIT	0x40
+#define MSG_NOSIGNAL	0x4000
 #define O_RDWR		2
 #define O_CLOEXEC	02000000
 #define O_DSYNC		010000
@@ -66,6 +79,7 @@
 void scsi_entry (void);
 void ticker_entry (void);
 void callback_entry (void);
+int escape_pressed (void);
 
 static int
 streq (const char *a, const char *b)
@@ -111,6 +125,30 @@ struct dev
   unsigned reads, writes, errors;
   int release;			/* (0.03) dismounted: to give back */
   int internal, test;		/* rol-discd's, or SCSILinux$Test */
+  int cd;			/* (0.04) a CD drive: fd is its memory file, */
+  int conn;			/* this its connection, */
+  unsigned seq;			/* the last command sent on it, */
+  int busy;			/* and that one hasn't been answered */
+  int lost;			/* the connection has gone */
+};
+/* which list a device is on */
+#define DISCS 0
+#define INTERNAL 1
+#define OPTICAL 2
+
+/* to and from rol-usbd's process for a CD drive (rol-usbd.c has the same) */
+#define CDMEM (32u << 20)
+struct cd_req
+{
+  unsigned magic, seq, dir, len, timeout, cdblen;
+  unsigned char cdb[16];
+};
+struct cd_rep
+{
+  unsigned magic, seq;
+  int err;
+  unsigned host, status, moved, senselen;
+  unsigned char sense[32];
 };
 
 /* rol-usbd's discs given back (0.03): not taken again while still listed
@@ -133,9 +171,10 @@ file_size (int fd)
 }
 
 /* ask rol-usbd (or, for an internal disc, rol-discd) for device DEV: the
-   open disc, or -1 */
+   open disc, or -1. For a CD drive, its memory file, and CONN is the
+   connection, which stays open */
 static int
-ask_rolusbd (const char *dev, int *ro, int internal)
+ask_rolusbd (const char *dev, int *ro, int internal, int *conn)
 {
   int s = lsys (NR_socket, 1 /* AF_UNIX */, 5 /* SOCK_SEQPACKET */ | O_CLOEXEC, 0, 0, 0, 0);
   if (s < 0)
@@ -175,7 +214,10 @@ ask_rolusbd (const char *dev, int *ro, int internal)
 	    lsys (NR_close, (unsigned) got, 0, 0, 0, 0, 0);
 	}
     }
-  lsys (NR_close, (unsigned) s, 0, 0, 0, 0, 0);
+  if (conn && fd >= 0)
+    *conn = s;
+  else
+    lsys (NR_close, (unsigned) s, 0, 0, 0, 0, 0);
   return fd;
 }
 
@@ -208,14 +250,17 @@ dev_remove (struct dev *d)
   dev_deregister (d);
   if (d->fd >= 0)
     lsys (NR_close, (unsigned) d->fd, 0, 0, 0, 0, 0);
+  if (d->cd && d->conn >= 0)
+    lsys (NR_close, (unsigned) d->conn, 0, 0, 0, 0, 0);
   memset (d, 0, sizeof *d);
   d->fd = -1;
 }
 
 /* a disc listed (or the test file): add it if it's new */
 static void
-dev_seen (const char *src, const char *name, int test, int removable, int internal)
+dev_seen (const char *src, const char *name, int test, int removable, int kind)
 {
+  int internal = kind == INTERNAL;
   for (int i = 0; i < MAXDEV; i++)
     if (devs[i].used && streq (devs[i].src, src))
       {
@@ -233,7 +278,7 @@ dev_seen (const char *src, const char *name, int test, int removable, int intern
       d = &devs[i];
   if (!d)
     return;
-  int ro = 0, fd;
+  int ro = 0, fd, conn = -1;
   if (test)
     {
       fd = lsys (NR_open, (unsigned) src, O_RDWR | O_DSYNC | O_CLOEXEC, 0, 0, 0, 0);
@@ -244,7 +289,7 @@ dev_seen (const char *src, const char *name, int test, int removable, int intern
 	}
     }
   else
-    fd = ask_rolusbd (src, &ro, internal);
+    fd = ask_rolusbd (src, &ro, internal, kind == OPTICAL ? &conn : 0);
   if (fd < 0)
     return;
   memset (d, 0, sizeof *d);
@@ -254,6 +299,8 @@ dev_seen (const char *src, const char *name, int test, int removable, int intern
   d->removable = removable;
   d->internal = internal;
   d->test = test;
+  d->cd = kind == OPTICAL;
+  d->conn = conn;
   size_t l = strlen (src);
   if (l >= sizeof d->src)
     l = sizeof d->src - 1;
@@ -262,6 +309,12 @@ dev_seen (const char *src, const char *name, int test, int removable, int intern
   if (l >= sizeof d->name)
     l = sizeof d->name - 1;
   memcpy (d->name, name, l);
+  if (d->cd)
+    {
+      d->log2ss = 11;			/* (only said by *SCSILinux) */
+      dev_register (d);
+      return;
+    }
   int ss = 0;
   if (lsys (NR_ioctl, (unsigned) fd, BLKSSZGET, (unsigned) &ss, 0, 0, 0) < 0 || ss < 512)
     ss = 512;				/* (a file: 512) */
@@ -274,9 +327,10 @@ dev_seen (const char *src, const char *name, int test, int removable, int intern
 }
 
 /* the discs one list names: rol-usbd's (USB discs and cards) or
-   rol-discd's (0.02: the machine's internal discs) */
+   rol-discd's (0.02: the machine's internal discs); (0.04) or rol-usbd's
+   CD drives */
 static void
-list_poll (const char *list, int internal)
+list_poll (const char *list, int kind)
 {
   static char buf[1024];
   int fd = lsys (NR_open, (unsigned) list, O_CLOEXEC, 0, 0, 0, 0);
@@ -313,7 +367,7 @@ list_poll (const char *list, int internal)
 		nl = sizeof name - 1;
 	      memcpy (name, t2 + 1, nl);
 	      name[nl] = 0;
-	      dev_seen (dev, name, 0, removable, internal);
+	      dev_seen (dev, name, 0, removable, kind);
 	    }
 	  p = *e ? e + 1 : e;
 	}
@@ -376,13 +430,16 @@ c_poll (void)
   for (int i = 0; i < MAXDEV; i++)
     if (devs[i].used && devs[i].release)
       dev_release (&devs[i]);
+    else if (devs[i].used && devs[i].lost)
+      dev_remove (&devs[i]);
   for (int i = 0; i < MAXDEV; i++)
     devs[i].seen = 0;
   for (int i = 0; i < MAXDEV; i++)
     if (released[i][0] && !listed ("/riscos/mediactl/filecore", released[i]))
       released[i][0] = 0;
-  list_poll ("/riscos/mediactl/filecore", 0);
-  list_poll ("/riscos/mediactl/filecore-internal", 1);
+  list_poll ("/riscos/mediactl/filecore", DISCS);
+  list_poll ("/riscos/mediactl/filecore-internal", INTERNAL);
+  list_poll ("/riscos/mediactl/optical", OPTICAL);
   /* the test file */
   char path[64];
   regs v = {{ (unsigned) "SCSILinux$Test", (unsigned) path, sizeof path - 1, 0, 0 }};
@@ -528,6 +585,50 @@ disc_io (struct dev *d, struct xfer *x, int write, unsigned long long off, unsig
   return (long) done;
 }
 
+/* REQUEST SENSE, answered with what the last command left: 1, or 0 if it
+   left nothing */
+static int
+sense_kept (struct dev *d, regs *r)
+{
+  const unsigned char *cdb = (const unsigned char *) r->r[2];
+  unsigned len = r->r[4];
+  struct xfer x;
+  if (!d->sense[0])
+    return 0;
+  xfer_start (&x, r->r[0], r->r[3], len);
+  r->r[4] = len - reply (&x, d->sense, sizeof d->sense, len < cdb[4] ? len : cdb[4]);
+  memset (d->sense, 0, sizeof d->sense);
+  r->r[0] = GOOD;
+  return 1;
+}
+
+/* one unit (LUN 0) to a disc or drive: 1 (answered) if the command is for
+   another, which isn't there (INQUIRY says so, as a real device does;
+   anything else: "logical unit not supported") */
+static int
+unit_absent (struct dev *d, regs *r)
+{
+  const unsigned char *cdb = (const unsigned char *) r->r[2];
+  unsigned char buf[36];
+  unsigned len = r->r[4];
+  struct xfer x;
+  if (!((r->r[0] >> 5) & 7))
+    return 0;
+  if (cdb[0] == 0x12 && !(cdb[1] & 1))
+    {
+      xfer_start (&x, r->r[0], r->r[3], len);
+      memset (buf, 0, 36);
+      buf[0] = 0x7F;			/* no device at this unit */
+      r->r[4] = len - reply (&x, buf, 36, len < cdb[4] ? len : cdb[4]);
+      r->r[0] = GOOD;
+    }
+  else if (cdb[0] != 0x03)
+    r->r[0] = check (d, 0x05, 0x25);
+  else if (!sense_kept (d, r))
+    r->r[0] = GOOD;
+  return 1;
+}
+
 /* Foreground operation: r[0] flags (bits 24-25 direction, 26 scatter),
    r[1] CDB length, r[2] CDB, r[3] memory or scatter list, r[4] length.
    Out: r[0] status byte, r[4] bytes not transferred. */
@@ -544,26 +645,12 @@ scsi_op (struct dev *d, regs *r)
   unsigned count = 0;
   int rw = -1;				/* 0 read, 1 write */
 
-  /* one unit (LUN 0) per disc: the others aren't there (INQUIRY says so,
-     as a real device does; anything else: "logical unit not supported") */
-  if ((flags >> 5) & 7)
-    {
-      if (op == 0x12 && !(cdb[1] & 1))
-	{
-	  memset (buf, 0, 36);
-	  buf[0] = 0x7F;			/* no device at this unit */
-	  moved = reply (&x, buf, 36, len < cdb[4] ? len : cdb[4]);
-	  r->r[0] = GOOD;
-	}
-      else
-	r->r[0] = op == 0x03 ? GOOD : check (d, 0x05, 0x25);
-      r->r[4] = len - moved;
-      return;
-    }
+  if (unit_absent (d, r))
+    return;
   if (d->fd < 0)
     {
-      r->r[0] = op == 0x03 ? GOOD : check (d, 0x02, 0x3A);	/* not ready: no medium */
-      r->r[4] = len;
+      if (op != 0x03 || !sense_kept (d, r))
+	r->r[0] = op == 0x03 ? GOOD : check (d, 0x02, 0x3A);	/* not ready: no medium */
       return;
     }
   switch (op)
@@ -689,6 +776,177 @@ scsi_op (struct dev *d, regs *r)
   r->r[4] = len - moved;
 }
 
+/* (0.04) the transfer's memory to or from a CD drive's memory file: 0, or
+   1 if it couldn't be */
+static int
+cd_data (struct dev *d, regs *r, int write, unsigned n)
+{
+  struct xfer x;
+  xfer_start (&x, r->r[0], r->r[3], r->r[4]);
+  for (unsigned done = 0; done < n; )
+    {
+      unsigned a, k = xfer_next (&x, n - done, &a);
+      if (!k)
+	return 1;
+      int m = lsys (write ? NR_pwrite64 : NR_pread64, (unsigned) d->fd, a, k, 0, done, 0);
+      if (m != (int) k)
+	return 1;
+      done += k;
+    }
+  return 0;
+}
+
+static unsigned
+now (void)
+{
+  regs t = {{ 0 }};
+  swix_regs (OS_ReadMonotonicTime, &t);
+  return t.r[0];
+}
+
+/* (0.04) how long a command the caller set no time for may take, in cs:
+   the slow ones of burning (without their "immediate" bit), writes (the
+   first has the drive set its laser and write the lead-in), and the rest,
+   with a second for each 150K (1x speed) */
+static unsigned
+cd_time (unsigned op, unsigned len)
+{
+  switch (op)
+    {
+    case 0x04:				/* FORMAT UNIT */
+    case 0x35:				/* SYNCHRONIZE CACHE */
+    case 0x53:				/* RESERVE TRACK */
+    case 0x54:				/* SEND OPC INFORMATION */
+    case 0x5B:				/* CLOSE TRACK, SESSION */
+    case 0xA1:				/* BLANK */
+      return 2 * 60 * 60 * 100;
+    case 0x1B:				/* START STOP UNIT */
+    case 0x2A: case 0xAA: case 0x2E:	/* WRITE, and VERIFY */
+    case 0x58: case 0x5D: case 0xBF:	/* REPAIR TRACK, CUE SHEET, STRUCTURE */
+      return 10 * 60 * 100;
+    }
+  return (60 + len / 150000) * 100;
+}
+
+/* the answer to the last command, waiting up to 10 ms: 1 here, 0 not yet,
+   -1 the connection is gone */
+static int
+cd_answer (struct dev *d, struct cd_rep *p)
+{
+  struct { int fd; short events, revents; } f = { d->conn, 1 /* POLLIN */, 0 };
+  int n = lsys (NR_poll, (unsigned) &f, 1, 10, 0, 0, 0);
+  if (n <= 0)				/* (an interrupt came: a tick, say) */
+    return n == 0 || n == -4 ? 0 : -1;
+  n = lsys (NR_recv, (unsigned) d->conn, (unsigned) p, sizeof *p, MSG_DONTWAIT, 0, 0);
+  if (n == -4 || n == -11)
+    return 0;
+  if (n != sizeof *p || p->magic != 0x70724443)
+    return -1;
+  return p->seq == d->seq;		/* (an old one: not yet) */
+}
+
+static int
+cd_gone (struct dev *d)
+{
+  d->lost = 1;				/* (the next poll asks for it again) */
+  return 0x13;				/* "Unexpected disconnection" */
+}
+
+/* (0.04) a command for a CD drive. 0, or a SCSI error number */
+static int
+cd_op (struct dev *d, regs *r)
+{
+  const unsigned char *cdb = (const unsigned char *) r->r[2];
+  unsigned flags = r->r[0], cdblen = r->r[1], len = r->r[4], op = cdb[0];
+  unsigned dir = (flags >> 24) & 3, limit = r->r[5] ? r->r[5] : cd_time (op, len);
+  struct cd_rep p;
+  if (limit > 24 * 60 * 60 * 100)
+    limit = 24 * 60 * 60 * 100;		/* (a day) */
+  if (dir == 3 || cdblen > 16 || len > CDMEM)
+    return 0x10;			/* parameters */
+  if (unit_absent (d, r))
+    return 0;
+  if (op == 0x03 && sense_kept (d, r))	/* (Linux has asked already) */
+    return 0;
+  unsigned start = now ();
+  /* one given up on (Escape, or its time) may still be running: wait for
+     it a little, the first time */
+  while (d->busy)
+    {
+      int n = cd_answer (d, &p);
+      if (n < 0)
+	return cd_gone (d);
+      if (n)
+	d->busy = 0;
+      else if (d->busy == 2 || now () - start > 500)
+	{
+	  d->busy = 2;
+	  return 0x81;			/* busy */
+	}
+    }
+  if (!(flags & (1u << 27)) && escape_pressed ())
+    return 0x12;			/* (before it's sent) */
+  memset (d->sense, 0, sizeof d->sense);
+  if (!dir)
+    len = 0;
+  if (dir == 2 && cd_data (d, r, 1, len))
+    return 0x10;
+  struct cd_req q;
+  memset (&q, 0, sizeof q);
+  q.magic = 0x71724443;
+  q.seq = ++d->seq;
+  q.dir = len ? dir : 0;
+  q.len = len;
+  q.timeout = limit * 10;
+  q.cdblen = cdblen;
+  memcpy (q.cdb, cdb, cdblen);
+  if (lsys (NR_send, (unsigned) d->conn, (unsigned) &q, sizeof q, MSG_NOSIGNAL, 0, 0) != sizeof q)
+    return cd_gone (d);
+  d->busy = 1;
+  start = now ();
+  for (;;)
+    {
+      int n = cd_answer (d, &p);
+      if (n < 0)
+	return cd_gone (d);
+      if (n)
+	break;
+      if (!(flags & (1u << 27)))
+	{
+	  if (escape_pressed ())
+	    return 0x12;		/* aborted */
+	}
+      /* (Linux stops it at the limit itself, then resets the drive) */
+      if (now () - start > limit + 2000)
+	return 0x0B;			/* timeout */
+    }
+  d->busy = 0;
+  if (p.err || p.host)
+    {
+      d->errors++;
+      if (p.host == 1 || p.err == 19 || p.err == 6)	/* no such device: gone, */
+	return cd_gone (d);		/* or back as a new one */
+      return p.host == 3 ? 0x0B : p.err == 22 ? 0x10 : 0x13;
+    }
+  if (p.moved > len)
+    p.moved = len;
+  if (dir == 1 && cd_data (d, r, 0, p.moved))
+    return 0x10;
+  if (p.status == CHECK)
+    {
+      memcpy (d->sense, p.sense, p.senselen < sizeof d->sense ? p.senselen : sizeof d->sense);
+      if (!d->sense[0])
+	check (d, 0, 0);
+    }
+  if (dir == 2)
+    d->writes++;
+  else if (dir)
+    d->reads++;
+  r->r[0] = p.status;
+  r->r[4] -= p.moved;
+  return 0;
+}
+
 /* SCSISwitch calls: handle = device slot + 1, reason as SoftDoc. 0, or 1
    with r->r[0] the error (a SCSI error number under 256, or a block). */
 int
@@ -696,7 +954,7 @@ scsi_call (regs *r, unsigned handle, unsigned reason)
 {
   if (handle < 1 || handle > MAXDEV || !devs[handle - 1].used)
     {
-      r->r[0] = 0x0A;			/* "Device not present"-ish: a SCSI error */
+      r->r[0] = 0x06;			/* "No hardware at this device ID" */
       return 1;
     }
   struct dev *d = &devs[handle - 1];
@@ -706,6 +964,13 @@ scsi_call (regs *r, unsigned handle, unsigned reason)
       r->r[1] = 1u << 5;
       return 0;
     case 4:				/* foreground operation */
+      if (d->cd)
+	{
+	  int e = cd_op (d, r);
+	  if (e)
+	    r->r[0] = (unsigned) e;
+	  return e != 0;
+	}
       scsi_op (d, r);
       return 0;
     default:
@@ -772,7 +1037,7 @@ mod_service (regs *r)
       for (int i = 0; i < MAXDEV; i++)
 	{
 	  struct dev *d = &devs[i];
-	  if (!d->used || !d->registered || !d->removable || d->internal || d->test)
+	  if (!d->used || !d->registered || !d->removable || d->internal || d->test || d->cd)
 	    continue;
 	  only = i, eligible++;
 	  int m;
@@ -835,9 +1100,14 @@ mod_command (int index, const char *tail, int argc)
       write0 (": \"");
       write0 (d->name);
       write0 ("\", ");
-      write_dec ((unsigned) (d->bytes >> 20));
-      write0 (" MB");
-      write0 (d->removable ? ", removable" : ", fixed");
+      if (d->cd)
+	write0 ("CD or DVD drive");
+      else
+	{
+	  write_dec ((unsigned) (d->bytes >> 20));
+	  write0 (" MB");
+	  write0 (d->removable ? ", removable" : ", fixed");
+	}
       if (d->ro)
 	write0 (", write-protected");
       if (d->registered)
@@ -863,7 +1133,7 @@ mod_command (int index, const char *tail, int argc)
     }
   if (!any)
     {
-      write0 ("No FileCore discs from Linux.");
+      write0 ("No FileCore discs or CD drives from Linux.");
       newline ();
     }
   return 0;

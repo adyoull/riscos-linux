@@ -8,6 +8,34 @@ RISC OS 5.31-29 (the `riscos-5.31-source` branch), NativeSupport 0.34 to
 riscos-rolpkg's CHANGELOG lists each package; the next images will
 include them.
 
+### CD, DVD and Blu-ray drives (1 Jan 2027; with ROM 5.31-64)
+
+SCSILinux 0.04 (HardDisc4) and rol-usbd (riscos-support).
+
+- **RISC OS has the machine's optical drives** (USB ones, and a PC's own):
+  CDFS reads their discs through the ROM's CDFSSoftSCSI, `*CDDevices` lists
+  them, and the icon is there from the desktop's start. rol-usbd lists the
+  drives in /riscos/mediactl/optical and runs a process for each
+  (`cd_serve`), which sends the drive the SCSI commands SCSILinux passes it
+  through Linux's bsg device: no kernel change. Data go through a memory
+  file, and SCSILinux waits in 10 ms steps with interrupts on.
+- **Every command is passed on**, so programs that burn discs should work;
+  not tried (no burner here). A write of over 64K goes in pieces, and waits
+  between them while the drive says its buffer is full; slow commands
+  (blank, close, format) have two hours unless the program says otherwise.
+- A drive can be pulled out and put back. Refused commands are in the
+  kernel's log, once each.
+- QEMU's USB CD drive works: what it can't say (is this track data?) comes
+  from the disc's contents list. Its SATA one doesn't with CDFS: it has no
+  way to set its modes.
+- SCSILinux: errors of units that aren't there, and REQUEST SENSE after
+  them, are right.
+- rol-usbd makes its lists in RISC OS's directory without following a link
+  that's there.
+- Tested in the A72 VM: 1 MB and 7 MB files and 8 MB in one read the same as
+  the disc's image, scattered reads, MODE SELECT, eject and close, a disc
+  changed, the drive unplugged and back; FileCore discs as before.
+
 ### NativeSupport 0.62: ADFFS's abort handler without signals (1 Jan 2027; with ROM 5.31-64)
 
 Only with the page tables on (/riscos/page-tables).

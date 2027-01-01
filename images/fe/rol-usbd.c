@@ -52,6 +52,12 @@
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <linux/fs.h>
+#include <linux/bsg.h>
+#include <scsi/sg.h>
+#include <stdint.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 
 #define SYS "/sys/bus/usb/devices"
 #define RO_UID 1000
@@ -452,18 +458,33 @@ name_used (const char *nm)
   return !strcasecmp (nm, "HardDisc4");
 }
 
+/* a new file in /riscos/mediactl, RISC OS's: that directory is RISC OS's
+   too, so never one that's there already, or a link to somewhere else */
+static FILE *
+ctl_open (const char *path)
+{
+  unlink (path);
+  int f = open (path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (f < 0)
+    return NULL;
+  if (fchown (f, RO_UID, RO_GID)) { }
+  FILE *o = fdopen (f, "w");
+  if (!o)
+    close (f);
+  return o;
+}
+
 static void
 write_list (void)
 {
   char tmp[] = CTL "/.discs";
-  FILE *f = fopen (tmp, "we");
+  FILE *f = ctl_open (tmp);
   if (!f)
     return;
   for (int i = 0; i < MAXD; i++)
     if (discs[i].dev[0] && discs[i].mounted)
       fprintf (f, "%s\n", discs[i].name);
   fclose (f);
-  if (chown (tmp, RO_UID, RO_GID)) { }
   rename (tmp, CTL "/discs");
 }
 
@@ -566,14 +587,13 @@ static void
 write_filecore_list (void)
 {
   char tmp[] = CTL "/.filecore";
-  FILE *f = fopen (tmp, "we");
+  FILE *f = ctl_open (tmp);
   if (!f)
     return;
   for (int i = 0; i < MAXD; i++)
     if (discs[i].dev[0] && discs[i].given)
       fprintf (f, "%s\t%lld\t%s\t%d\n", discs[i].dev, discs[i].bytes, discs[i].fcname, discs[i].removable);
   fclose (f);
-  if (chown (tmp, RO_UID, RO_GID)) { }
   rename (tmp, CTL "/filecore");
 }
 
@@ -628,12 +648,11 @@ give_if_filecore (struct disc *d)
 		    "%s%s%s is a RISC OS disc with %d-byte sectors. RISC OS reads USB discs with SCSIFS, which "
 		    "can't use sectors over 1024 bytes, so it can't be opened. It can be used in an NVMe slot.",
 		    d->fcname[0] ? "The USB disc '" : "A USB disc", d->fcname[0] ? d->fcname : "", d->fcname[0] ? "'" : "", d->sector);
-	  int m = open (CTL "/.message", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-	  if (m >= 0)
+	  FILE *m = ctl_open (CTL "/.message");
+	  if (m)
 	    {
-	      if (write (m, msg, strlen (msg)) < 0) { }
-	      close (m);
-	      if (chown (CTL "/.message", RO_UID, RO_GID)) { }
+	      fputs (msg, m);
+	      fclose (m);
 	      rename (CTL "/.message", CTL "/message");
 	    }
 	}
@@ -650,6 +669,476 @@ give_if_filecore (struct disc *d)
 
 /* the socket SCSILinux asks on */
 static int disc_listen = -1;
+
+/* --- CD, DVD and Blu-ray drives ------------------------------------ */
+
+/* The optical drives Linux has (SCSI peripheral type 5: USB ones, and a
+   PC's own), for RISC OS's CDFS and CD programs. RISC OS gets the drive
+   itself, not a disc in it: SCSILinux passes on each SCSI command, as they
+   are (reading, audio, eject, burning), and Linux's "bsg" device for the
+   drive carries it out. Linux mounts no CDs
+   itself (the arm64 kernels have no CD driver, sr).
+
+   /riscos/mediactl/optical lists them as /riscos/mediactl/filecore does:
+   device ("cd-H:C:T:L"), 0, name, 1. SCSILinux asks for one on the same
+   socket ("OPEN cd-0:0:0:0"); "OK 0 0" comes back with a memory file, and
+   the connection is then that drive's: a process of ours (cd_serve) takes
+   struct cd_req and answers struct cd_rep, one at a time, the data going
+   through the memory file. So RISC OS doesn't stop while a drive spins up,
+   and needs no ioctl (which qemu-arm-riscos couldn't pass on). The process
+   ends when RISC OS closes the connection. */
+
+#define CDMAX 8
+#define CDMEM (32u << 20)		/* the most one command can move */
+struct cd_req				/* (SCSILinux has the same) */
+{
+  unsigned magic, seq;			/* "CDrq" */
+  unsigned dir;				/* 0 none, 1 from the drive, 2 to it */
+  unsigned len, timeout;		/* bytes, ms */
+  unsigned cdblen;
+  unsigned char cdb[16];
+};
+struct cd_rep
+{
+  unsigned magic, seq;			/* "CDrp" */
+  int err;				/* errno: the command didn't run */
+  unsigned host;			/* Linux's transport status, 0 good */
+  unsigned status;			/* the drive's SCSI status */
+  unsigned moved;			/* bytes */
+  unsigned senselen;
+  unsigned char sense[32];
+};
+static struct { char id[24]; } cds[CDMAX];
+/* the drives' processes: kept until they end, which may be after the drive
+   has gone */
+static struct { char id[24]; pid_t pid; } cdprocs[2 * CDMAX];
+
+static void
+cds_look (void)
+{
+  char id[CDMAX][24] = { { 0 } };
+  int n = 0, same = 1;
+  DIR *b = opendir ("/sys/bus/scsi/devices");
+  struct dirent *e;
+  while (b && n < CDMAX && (e = readdir (b)))
+    {
+      char p[400], t[64];
+      unsigned h, c, i, l;
+      int end = 0;
+      if (sscanf (e->d_name, "%u:%u:%u:%u%n", &h, &c, &i, &l, &end) != 4 || e->d_name[end] || end >= 24)
+	continue;
+      snprintf (p, sizeof p, "/sys/bus/scsi/devices/%s/type", e->d_name);
+      if (read_file (p, t, sizeof t) <= 0 || atoi (t) != 5)
+	continue;
+      /* (one Linux has given up on stays, "offline") */
+      snprintf (p, sizeof p, "/sys/bus/scsi/devices/%s/state", e->d_name);
+      if (read_file (p, t, sizeof t) > 0 && strncmp (t, "running", 7))
+	continue;
+      snprintf (p, sizeof p, "/dev/bsg/%s", e->d_name);
+      if (access (p, F_OK))
+	continue;
+      snprintf (id[n++], 24, "%s", e->d_name);
+    }
+  if (b)
+    closedir (b);
+  /* (in order, as RISC OS numbers them as they come) */
+  for (int i = 0; i < n; i++)
+    for (int j = i + 1; j < n; j++)
+      if (strverscmp (id[j], id[i]) < 0)
+	{
+	  char t[24];
+	  memcpy (t, id[i], 24), memcpy (id[i], id[j], 24), memcpy (id[j], t, 24);
+	}
+  for (int i = 0; i < CDMAX; i++)
+    if (strcmp (id[i], cds[i].id))
+      same = 0;
+  static int once;
+  if (same && once)
+    return;
+  once = 1;
+  char tmp[] = CTL "/.optical";
+  FILE *f = ctl_open (tmp);
+  if (!f)
+    {
+      once = 0;
+      return;
+    }
+  for (int i = 0; i < CDMAX; i++)
+    {
+      int known = 0;
+      for (int k = 0; k < CDMAX; k++)
+	known |= id[i][0] && !strcmp (cds[k].id, id[i]);
+      char v[16] = "", m[32] = "", p[400];
+      if (id[i][0])
+	{
+	  snprintf (p, sizeof p, "/sys/bus/scsi/devices/%s/vendor", id[i]);
+	  read_file (p, v, sizeof v);
+	  snprintf (p, sizeof p, "/sys/bus/scsi/devices/%s/model", id[i]);
+	  read_file (p, m, sizeof m);
+	  for (char *q = v; *q; q++)
+	    if (*q < ' ')
+	      *q = 0;
+	  for (char *q = m; *q; q++)
+	    if (*q < ' ')
+	      *q = 0;
+	  for (size_t l = strlen (m); l && m[l - 1] == ' '; )
+	    m[--l] = 0;
+	  fprintf (f, "cd-%s\t0\t%s\t1\n", id[i], m);
+	  if (!known)
+	    {
+	      char msg[200];
+	      snprintf (msg, sizeof msg, "rol-usbd: %s %s (SCSI %s): a CD, DVD or Blu-ray drive, given to RISC OS\n", v, m, id[i]);
+	      kmsg (msg);
+	    }
+	}
+    }
+  for (int i = 0; i < CDMAX; i++)
+    memcpy (cds[i].id, id[i], 24);
+  fclose (f);
+  rename (tmp, CTL "/optical");
+}
+
+static unsigned
+cd_be (const unsigned char *p, int n)
+{
+  unsigned v = 0;
+  while (n--)
+    v = v << 8 | *p++;
+  return v;
+}
+
+/* how much of a reply of LEN bytes is one, by the length in it: for the
+   drives of a PC's own (SATA), whose driver can't say how much came */
+static unsigned
+cd_reply_len (const unsigned char *cdb, const unsigned char *b, unsigned len)
+{
+  unsigned n = len;
+  if (len < 8)
+    return len;
+  switch (cdb[0])
+    {
+    case 0x5A: case 0x43: case 0x51: case 0x52: case 0xAD:
+      n = cd_be (b, 2) + 2;		/* MODE SENSE, TOC, disc, track, structure */
+      break;
+    case 0x4A:				/* GET EVENT STATUS */
+      n = cd_be (b, 2) + 4;
+      break;
+    case 0x42:				/* READ SUB-CHANNEL */
+      n = cd_be (b + 2, 2) + 4;
+      break;
+    case 0x46: case 0xAC:		/* GET CONFIGURATION, PERFORMANCE */
+      n = cd_be (b, 4);
+      n = n < len ? n + 4 : len;
+      break;
+    case 0x12:				/* INQUIRY */
+      n = cdb[1] & 1 ? cd_be (b + 2, 2) + 4 : b[4] + 5u;
+      break;
+    case 0x1A:				/* MODE SENSE (6) */
+      n = b[0] + 1u;
+      break;
+    case 0x03:				/* REQUEST SENSE */
+      n = b[7] + 8u;
+      break;
+    case 0x23:				/* READ FORMAT CAPACITIES */
+      n = b[3] + 4u;
+      break;
+    case 0x25: case 0x44:		/* READ CAPACITY, READ HEADER */
+      n = 8;
+      break;
+    }
+  return n < len ? n : len;
+}
+
+/* one command to the drive */
+static void
+cd_command (int bsg, const unsigned char *cdb, unsigned cdblen, unsigned dir, unsigned char *mem,
+	    unsigned len, unsigned timeout, struct cd_rep *rep)
+{
+  struct sg_io_v4 io = { .guard = 'Q', .protocol = BSG_PROTOCOL_SCSI, .subprotocol = BSG_SUB_PROTOCOL_SCSI_CMD };
+  io.request_len = cdblen;
+  io.request = (uintptr_t) cdb;
+  io.max_response_len = sizeof rep->sense;
+  io.response = (uintptr_t) rep->sense;
+  io.timeout = timeout;
+  if (dir == 1)
+    {
+      if (len <= 1 << 20)		/* (nothing of the last command's) */
+	memset (mem, 0, len);
+      io.din_xfer_len = len, io.din_xferp = (uintptr_t) mem;
+    }
+  else if (dir == 2)
+    io.dout_xfer_len = len, io.dout_xferp = (uintptr_t) mem;
+  memset (rep->sense, 0, sizeof rep->sense);
+  rep->err = ioctl (bsg, SG_IO, &io) < 0 ? errno : 0;
+  rep->host = rep->status = rep->senselen = 0;
+  if (rep->err)
+    return;
+  rep->host = io.transport_status;
+  rep->status = io.device_status;
+  rep->senselen = io.response_len < sizeof rep->sense ? io.response_len : sizeof rep->sense;
+  /* (a PC's own drives: Linux has the drive's sense data, but says the
+     command was good) */
+  if (!rep->status && rep->senselen >= 13 && (rep->sense[2] & 15))
+    rep->status = 2;
+  long resid = dir == 1 ? io.din_resid : dir == 2 ? io.dout_resid : 0;
+  if (resid < 0 || resid > (long) len)
+    resid = 0;
+  int recovered = rep->status == 2 && !rep->host && rep->senselen >= 3 && (rep->sense[2] & 15) == 1;
+  if (!resid && dir && (rep->status || rep->host) && !recovered)
+    resid = (long) len;			/* (it failed: none for certain) */
+  else if (!resid && dir == 1)
+    resid = (long) (len - cd_reply_len (cdb, mem, len));
+  rep->moved += len - (unsigned) resid;
+  /* what the drive won't do, once for each command: for the kernel's log
+     (the disc's own troubles aren't said: RISC OS gets them) */
+  static unsigned char said[256];
+  if (rep->status == 2 && rep->senselen >= 13 && (rep->sense[2] & 15) == 5 && !said[cdb[0]])
+    {
+      char msg[160];
+      int n = snprintf (msg, sizeof msg, "rol-usbd: CD drive refused");
+      said[cdb[0]] = 1;
+      for (unsigned i = 0; i < cdblen; i++)
+	n += snprintf (msg + n, sizeof msg - (size_t) n, " %02X", cdb[i]);
+      snprintf (msg + n, sizeof msg - (size_t) n, " (%02X/%02X)\n", rep->sense[12], rep->senselen > 13 ? rep->sense[13] : 0);
+      kmsg (msg);
+    }
+}
+
+static long long
+ms_now (void)
+{
+  struct timespec t;
+  clock_gettime (CLOCK_MONOTONIC, &t);
+  return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+/* A read or write bigger than Linux lets through at once (USB: 120K) is
+   done in pieces: where the address and the count are in the command, or
+   0 if it isn't one that can be */
+static int
+cd_split (const unsigned char *cdb, int *cpos, int *clen)
+{
+  switch (cdb[0])
+    {
+    case 0x28: case 0x2A:		/* READ, WRITE (10) */
+      *cpos = 7, *clen = 2;
+      return 1;
+    case 0xA8: case 0xAA:		/* (12) */
+      *cpos = 6, *clen = 4;
+      return 1;
+    case 0xBE:				/* READ CD */
+      *cpos = 6, *clen = 3;
+      return 1;
+    }
+  return 0;
+}
+
+/* READ HEADER (is this block data or audio?) refused as unknown: CDFS's
+   last way to ask (after READ TRACK INFORMATION), which the CD drives
+   virtual machines emulate don't have; it would take the disc for an audio
+   one. Answered from the disc's table of contents: a data track is mode 1.
+   An audio one is left refused, which CDFS takes to mean that. */
+static void
+cd_read_header (int bsg, const unsigned char *cdb, unsigned char *mem, unsigned len, unsigned timeout, struct cd_rep *rep)
+{
+  unsigned char toc[1024], tc[10] = { 0x43, 0, 0, 0, 0, 0, 1, sizeof toc >> 8, sizeof toc & 255, 0 };
+  struct cd_rep t = { .err = 0 };
+  unsigned lba = cd_be (cdb + 2, 4), n;
+  int control = -1;
+  memset (toc, 0, sizeof toc);
+  cd_command (bsg, tc, sizeof tc, 1, toc, sizeof toc, timeout, &t);
+  if (t.err || t.host || t.status || t.moved < 12)
+    return;
+  n = cd_be (toc, 2) + 2;
+  if (n > t.moved)
+    n = t.moved;
+  for (unsigned i = 4; i + 8 <= n; i += 8)	/* (the lead-out, &AA, is last) */
+    if (toc[i + 2] != 0xAA && cd_be (toc + i + 4, 4) <= lba)
+      control = toc[i + 1] & 15;
+  if (control < 0 || !(control & 4) || (cdb[1] & 2) || len < 8)
+    return;
+  memset (mem, 0, 8);
+  mem[0] = 1;
+  memcpy (mem + 4, cdb + 2, 4);
+  rep->status = rep->senselen = 0;
+  rep->moved = 8;
+}
+
+/* a drive's process, until RISC OS closes the connection */
+static void
+cd_serve (int c, int bsg, int memfd)
+{
+  unsigned char *mem = mmap (NULL, CDMEM, PROT_READ | PROT_WRITE, MAP_SHARED, memfd, 0);
+  int most = 0;
+  if (mem == MAP_FAILED)
+    return;
+  if (ioctl (bsg, SG_SET_RESERVED_SIZE, &(int) { 1 << 20 }) < 0 || ioctl (bsg, SG_GET_RESERVED_SIZE, &most) < 0 || most < 4096)
+    most = 65536;
+  int piece = most < 65536 ? most : 65536;	/* (some USB adaptors fail over this) */
+  for (;;)
+    {
+      struct cd_req q;
+      struct cd_rep r = { .magic = 0x70724443 };
+      ssize_t n = recv (c, &q, sizeof q, 0);
+      if (n < 0 && errno == EINTR)
+	continue;
+      if (n <= 0)
+	return;
+      if (n != sizeof q || q.magic != 0x71724443)
+	continue;
+      r.seq = q.seq;
+      unsigned len = q.dir ? q.len : 0;
+      int cp, cl;
+      if (q.cdblen < 1 || q.cdblen > 16 || q.dir > 2 || len > CDMEM || q.cdb[0] == 0x85 /* ATA */)
+	r.err = EINVAL;
+      else if (len > (unsigned) piece && cd_split (q.cdb, &cp, &cl))
+	{
+	  unsigned lba = cd_be (q.cdb + 2, 4), count = cd_be (q.cdb + cp, cl);
+	  unsigned bs = count ? len / count : 0;
+	  long long end = ms_now () + q.timeout;
+	  int writing = q.cdb[0] == 0x2A || q.cdb[0] == 0xAA;
+	  struct cd_rep recovered = { .status = 0 };
+	  /* (a block's size is only the buffer's over the count's if the one
+	     is just big enough for the other) */
+	  if (bs < 2048 || bs > 2800 || len % count)
+	    r.err = EINVAL;
+	  else
+	    while (count)
+	      {
+		unsigned k = (unsigned) piece / bs, was = r.moved;
+		if (was && ms_now () >= end)
+		  {
+		    r.host = 3;		/* out of time */
+		    break;
+		  }
+		if (k >= 16)
+		  k &= ~15u;		/* (whole blocks of a DVD's) */
+		if (k > count)
+		  k = count;
+		for (int i = 0; i < 4; i++)
+		  q.cdb[2 + i] = (unsigned char) (lba >> (24 - 8 * i));
+		for (int i = 0; i < cl; i++)
+		  q.cdb[cp + i] = (unsigned char) (k >> (8 * (cl - 1 - i)));
+		for (;;)
+		  {
+		    long long left = end - ms_now ();
+		    cd_command (bsg, q.cdb, q.cdblen, q.dir, mem + was, k * bs, left > 1000 ? (unsigned) left : 1000, &r);
+		    /* A burner whose buffer is full says "not ready, long
+		       write in progress" (2/04/07, 2/04/08): the program
+		       would send the whole command again, but the pieces
+		       before this one are on the disc. So wait here. */
+		    if (!writing || r.err || r.host || r.status != 2 || (r.sense[2] & 15) != 2 || r.sense[12] != 4
+			|| (r.sense[13] != 7 && r.sense[13] != 8) || ms_now () >= end)
+		      break;
+		    r.moved = was;
+		    usleep (20000);
+		  }
+		if (r.status == 2 && (r.sense[2] & 15) == 1)	/* done, though */
+		  recovered = r;
+		else if (r.status)
+		  break;
+		if (r.err || r.host || r.moved != was + k * bs)
+		  break;
+		lba += k;
+		count -= k;
+	      }
+	  if (!r.err && !r.host && !r.status && recovered.status)
+	    {
+	      r.status = recovered.status;	/* (to be told of, at the end) */
+	      r.senselen = recovered.senselen;
+	      memcpy (r.sense, recovered.sense, sizeof r.sense);
+	    }
+	}
+      else
+	{
+	  cd_command (bsg, q.cdb, q.cdblen, q.dir, mem, len, q.timeout, &r);
+	  if (q.cdb[0] == 0x44 && q.dir == 1 && r.status == 2 && (r.sense[2] & 15) == 5 && r.sense[12] == 0x20)
+	    cd_read_header (bsg, q.cdb, mem, len, q.timeout, &r);
+	}
+      if (send (c, &r, sizeof r, MSG_NOSIGNAL) < 0)
+	return;
+    }
+}
+
+/* the drives' processes that have ended */
+static void
+cds_reap (void)
+{
+  for (int i = 0; i < 2 * CDMAX; i++)
+    if (cdprocs[i].pid && waitpid (cdprocs[i].pid, NULL, WNOHANG))
+      cdprocs[i].pid = 0;
+}
+
+/* a place for drive ID's process, or -1: it has one already (one at a
+   time: two would spoil each other's disc), or there's no room */
+static int
+cd_slot (const char *id)
+{
+  int n = -1;
+  cds_reap ();
+  for (int i = 0; i < 2 * CDMAX; i++)
+    if (!cdprocs[i].pid)
+      n = n < 0 ? i : n;
+    else if (!strcmp (cdprocs[i].id, id))
+      return -1;
+  return n;
+}
+
+/* "OPEN cd-ID": a process for the drive; its memory file, or -1 */
+static int
+cd_open (int c, const char *id, int *err)
+{
+  char p[64];
+  int i;
+  for (i = 0; i < CDMAX; i++)
+    if (cds[i].id[0] && !strcmp (cds[i].id, id))
+      break;
+  *err = ENOENT;
+  if (i == CDMAX)
+    return -1;
+  /* (SCSILinux, started again, asks at once: the last one may be ending) */
+  int slot = cd_slot (id);
+  for (int t = 0; slot < 0 && t < 10; t++)
+    {
+      usleep (20000);
+      slot = cd_slot (id);
+    }
+  *err = EBUSY;
+  if (slot < 0)
+    return -1;
+  snprintf (p, sizeof p, "/dev/bsg/%s", id);
+  int bsg = open (p, O_RDWR | O_CLOEXEC);
+  *err = errno;
+  if (bsg < 0)
+    return -1;
+  int memfd = (int) syscall (SYS_memfd_create, "rol-cd", 1u /* MFD_CLOEXEC */);
+  if (memfd < 0 || ftruncate (memfd, CDMEM))
+    {
+      *err = errno;
+      if (memfd >= 0)
+	close (memfd);
+      close (bsg);
+      return -1;
+    }
+  pid_t k = fork ();
+  if (k == 0)
+    {
+      close (disc_listen);
+      cd_serve (c, bsg, memfd);
+      _exit (0);
+    }
+  *err = errno;
+  close (bsg);
+  if (k < 0)
+    {
+      close (memfd);
+      return -1;
+    }
+  snprintf (cdprocs[slot].id, sizeof cdprocs[slot].id, "%s", id);
+  cdprocs[slot].pid = k;
+  return memfd;
+}
+
 
 static void
 disc_serve_start (void)
@@ -685,6 +1174,14 @@ disc_serve_one (void)
     {
       req[n] = 0;
       err = ENOENT;
+      if (!strncmp (req + 5, "cd-", 3))
+	{
+	  struct ucred u = { 0, (uid_t) -1, 0 };
+	  socklen_t ul = sizeof u;
+	  err = EACCES;
+	  if (!getsockopt (c, SOL_SOCKET, SO_PEERCRED, &u, &ul) && (u.uid == RO_UID || u.uid == 0))
+	    fd = cd_open (c, req + 8, &err);
+	}
       for (int i = 0; i < MAXD; i++)
 	if (discs[i].dev[0] && discs[i].given && !strcmp (discs[i].dev, req + 5))
 	  {
@@ -1016,9 +1513,9 @@ discs_look (void)
 		     (!DiscIcon reports it), and leave it mounted */
 		  char b[300];
 		  snprintf (b, sizeof b, CTL "/busy-%s", discs[i].name);
-		  int f = open (b, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-		  if (f >= 0)
-		    close (f);
+		  FILE *f = ctl_open (b);
+		  if (f)
+		    fclose (f);
 		  fprintf (stderr, "rol-usbd: %s (%s) is in use: not ejected\n", discs[i].dev, discs[i].name);
 		}
 	    }
@@ -1062,6 +1559,17 @@ dev_discs (const char *n, char *out, size_t sz)
   /* a disc's sysfs path runs through .../N/N:1.0/... (an interface of N
      itself, not of a device on a hub below it) */
   snprintf (want, sizeof want, "/%s/%s:", n, n);
+  for (int i = 0; i < CDMAX; i++)
+    if (cds[i].id[0])
+      {
+	snprintf (p, sizeof p, "/sys/bus/scsi/devices/%.23s", cds[i].id);
+	ssize_t l = readlink (p, t, sizeof t - 1);
+	if (l <= 0)
+	  continue;
+	t[l] = 0;
+	if (strstr (t, want))
+	  snprintf (out, sz, "CD or DVD drive (RISC OS's CDFS)");
+      }
   DIR *b = opendir ("/sys/block");
   struct dirent *e;
   while (b && (e = readdir (b)))
@@ -1183,11 +1691,11 @@ write_usb_list (void)
   snprintf (buf + o, sizeof buf - o, "H\t%d\n", hubs);
   if (!strcmp (buf, last))
     return;
-  int f = open (CTL "/usb.new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-  if (f < 0)
+  FILE *f = ctl_open (CTL "/usb.new");
+  if (!f)
     return;
-  if (write (f, buf, strlen (buf)) < 0) { }
-  close (f);
+  fputs (buf, f);
+  fclose (f);
   if (rename (CTL "/usb.new", CTL "/usb") == 0)
     snprintf (last, sizeof last, "%s", buf);
 }
@@ -1207,6 +1715,8 @@ main (void)
     {
       look ();
       discs_look ();
+      cds_reap ();
+      cds_look ();
       write_usb_list ();
       /* a second between looks, answering SCSILinux meanwhile */
       struct timespec t0, t1;

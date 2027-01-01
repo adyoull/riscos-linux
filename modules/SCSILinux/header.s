@@ -1,6 +1,6 @@
 @ SCSILinux: a SCSISwitch driver for RISC OS on Linux. FileCore discs
-@ (USB sticks and SD cards in RISC OS's own format) appear as SCSI devices,
-@ so RISC OS Open's SCSIFS and SCSIFiler use them as on a native machine;
+@ (USB sticks and SD cards in RISC OS's own format) and CD drives appear as
+@ SCSI devices, so RISC OS Open's SCSIFS and SCSIFiler use them as on a native machine;
 @ each SCSI command becomes a read or write of the disc through Linux.
 @ See scsilinux.c.
 @
@@ -26,7 +26,7 @@ module_start:
 	.word	flags - module_start
 
 title:	.asciz	"SCSILinux"
-help:	.asciz	"SCSILinux\t0.03 (27 Nov 2026) FileCore discs through Linux, for SCSIFS"
+help:	.asciz	"SCSILinux\t0.04 (1 Jan 2027) FileCore discs and CD drives through Linux"
 	.align	2
 commands:
 	.asciz	"SCSILinux"
@@ -37,7 +37,7 @@ commands:
 	.word	cmd_help - module_start
 	.word	0
 cmd_help:
-	.asciz	"*SCSILinux lists the FileCore discs SCSILinux is giving SCSIFS (from Linux: USB sticks and SD cards in RISC OS's own format). Dismount gives a stick or card back to Linux, and then it is safe to pull out.\rSyntax: *SCSILinux"
+	.asciz	"*SCSILinux lists the FileCore discs SCSILinux is giving SCSIFS (from Linux: USB sticks and SD cards in RISC OS's own format), and the CD and DVD drives for CDFS. Dismount gives a stick or card back to Linux, and then it is safe to pull out.\rSyntax: *SCSILinux"
 	.align	2
 flags:	.word	1				@ 32-bit compatible
 
@@ -101,6 +101,15 @@ callback_entry:
 	str	r0, [r12, #0]
 	bl	c_poll
 	ldmfd	sp!, {r0-r12, pc}
+
+@ int escape_pressed (void)
+	.global	escape_pressed
+escape_pressed:
+	stmfd	sp!, {r4, lr}
+	swi	0x2002C				@ XOS_ReadEscapeState: C set if so
+	mov	r0, #0
+	movcs	r0, #1
+	ldmfd	sp!, {r4, pc}
 
 	.ltorg
 
