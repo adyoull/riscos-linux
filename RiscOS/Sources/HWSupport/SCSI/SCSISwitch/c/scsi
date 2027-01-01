@@ -959,22 +959,27 @@ static _kernel_oserror *do_foreground_cmd(Driver *driver, Device *dev, Cmd *cmd,
     cmd->status = RUNNING;
 
     _kernel_swi_regs regs;
+    _kernel_swi_regs out = { 0 };
     _kernel_oserror *e;
 
     do
     {
         e = calldriver_op(cmd, dev, driver, &regs, false);
     }
-    while (process_result(e, dev, cmd, &regs, &regs));
+    while (process_result(e, dev, cmd, &regs, &out));
+
+    /* the error from the device's status too (as a background driver's
+       callback gets), not only one the driver call itself returned */
+    e = (_kernel_oserror *) out.r[0];
 
     /* take care with output registers */
     if (e)
     {
-        r->r[1] = regs.r[1];
-        r->r[2] = regs.r[2];
+        r->r[1] = out.r[1];
+        r->r[2] = out.r[2];
     }
-    r->r[3] = regs.r[3];
-    r->r[4] = regs.r[4];
+    r->r[3] = out.r[3];
+    r->r[4] = out.r[4];
 
     return e;
 }

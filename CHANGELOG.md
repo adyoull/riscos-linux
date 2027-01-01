@@ -65,18 +65,22 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   test where a routine pre-empts the foreground 150 times pass, no faults.
 - **CDFS is in the ROM: CDFSDriver, CDFSSoftSCSI, CDFS and CDFSFiler**, as
   in a native Pi's, after RTSupport so that nobody's *Unplug settings move.
-  Programs which need CDFS's SWIs find them, and a module that provides a
-  CD drive can be loaded. CDFSSoftSCSI 0.06 (drives on SCSI) is RISC OS
-  Open's, from their GitLab; it has nothing to drive until SCSILinux has CD
-  drives. The default is 0 CD drives (`CDROMFSCMOS`, as ROOL's Pi build).
-  Earlier ROMs saved the kernel's default of 1, which would show an icon
-  for a drive that isn't there, so CDFSFiler (`CheckForDrive`, set for
-  Linux only) shows one at the desktop's start only if drive 0 exists.
-  Tested: saved 1 and no drive, no icon; saved 1 and a test driver, the
-  icon; new settings, 0 drives and no icon; a SCSILinux disc present: read
-  the same before and after CDFS's look for drives, and not taken for a CD.
+  CDFSSoftSCSI 0.06 (drives on SCSI) is RISC OS Open's, from their GitLab;
+  the drives are SCSILinux 0.04's. One CD drive is configured unless the
+  user says otherwise, so CDFSFiler (`CheckForDrive`, set for Linux only)
+  puts its icon up at the desktop's start only if drive 0 is there.
+  Tested: no drive, no icon; an emulated USB drive: the icon, files copied
+  off the same, discs changed and ejected.
   An existing build tree needs RISC_OSLib's `s.swioptions`, `o.swis*` and
   `derived.swis*` deleted once, so that `swis.h` gets the CD_ SWIs.
+- **Disc errors reach SCSIFS** (SCSISwitch, `do_foreground_cmd`): with a
+  driver that only works in the foreground (SCSILinux), an error the disc
+  itself reported (a bad sector, write protected, past the end) was worked
+  out and then lost: the command returned as done with nothing moved, and
+  SCSIFS did it again for ever. It is returned now, as it is for drivers
+  that work in the background (a native Pi's). Tested with a FileCore disc:
+  reading past the end (before: never came back) and writing to a protected
+  disc give their errors; copying, CheckMap and Dismount as before.
 - **The screen's "physical" address is the screen area's base** on RISC OS
   on Linux (`s/vdu/vdudriver`, TrueVideoPhysAddr), as OS_Memory 13 and
   GraphicsV 9 already have it, so the GraphicsV 6 addresses the kernel gives
