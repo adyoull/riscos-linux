@@ -646,6 +646,24 @@ safe_rd (unsigned addr, unsigned *v)
   return 1;
 }
 
+/* (0.61) w at a (application space) is a branch to the low stub made for an
+   MRS there (modes.c copy_trapped): 1, and the MRS */
+static int
+low_stub_of (unsigned a, unsigned w, unsigned *orig)
+{
+  if ((w & 0xff000000u) != 0xea000000u || nlow == ~0u)
+    return 0;
+  unsigned to = a + 8 + ((int) (w << 8) >> 6), off = to - LOWSTUBS;
+  if (off >= nlow * 4 || off % 28)
+    return 0;
+  const unsigned *st = (const unsigned *) to;
+  if ((st[0] & 0xffff0fffu) != 0xee1d0f70u
+      || st[6] != branch_to ((unsigned) (st + 6), a + 4, 14))
+    return 0;
+  *orig = 0xe10f0000u | (st[0] & 0xf000u);
+  return 1;
+}
+
 /* w at a, in [lo, hi) being written: 1 and its original if it's ours */
 static int
 orig_word (unsigned a, unsigned w, unsigned lo, unsigned hi, unsigned *orig)
@@ -732,7 +750,7 @@ orig_word (unsigned a, unsigned w, unsigned lo, unsigned hi, unsigned *orig)
       return 1;
     }
   if (a < 0x20000000u)
-    return 0;
+    return low_stub_of (a, w, orig);
   if ((w & 0x0f000000u) == 0x0a000000u && stubs)
     {
       unsigned to = a + 8 + ((int) (w << 8) >> 6);
@@ -777,8 +795,8 @@ p_fix (void *arg)
     {
       unsigned w = *(volatile unsigned *) a;
       if ((w & 0xfff000f0u) != 0xe7f000f0u
-	  && (a < 0x20000000u
-	      || ((w & 0x0f000000u) != 0x0a000000u && w != 0xe1a00000u)))
+	  && (a < 0x20000000u ? !low_stub_of (a, w, &o)
+	      : ((w & 0x0f000000u) != 0x0a000000u && w != 0xe1a00000u)))
 	continue;
       if (!orig_word (a, w, f->lo, f->hi, &o))
 	continue;

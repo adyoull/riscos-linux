@@ -40,6 +40,18 @@ include them.
   the page that refused it (both only with the page tables on).
 - **A copied MRS/MSR given a condition by the program** still works
   (`sites.c`, site_at). One changed from CPSR to SPSR still doesn't.
+- **A busy MRS in generated code becomes a stub** (`modes.c`, copy_trapped;
+  only with the page tables on): ADFFS's JIT reads the flags for each
+  26-bit subroutine call and each PC stored, and every read was a signal.
+  In the loop where Lemmings waits for its start, nearly all the time went
+  on that one trap, so interrupts nearly always arrived there, in ADFFS's
+  generated block, and what the game waited for hardly ever came: about
+  three minutes before its first logo, now a few seconds. After 64 traps
+  at one place the MRS is a branch to a stub at &2000 (146 of them; later
+  ones trap as before). Needs the HAL of the same ROM (5.31-64), which
+  hides the stub from interrupts. The branch is put back as the MRS when a
+  program saves that memory (`sync.c`, low_stub_of). Known limit: code
+  copied again after that, by the program, would copy the branch.
 - In the A72 VM: see ROM 5.31-64's changelog for the games. With the page
   tables off: desktop normal, no faults, RTSupport's tests and T64 pass,
   speed as 0.60 (MRS/MSR 114-117 cs against 111-117 for the same test

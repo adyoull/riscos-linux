@@ -175,6 +175,7 @@ static struct
   unsigned patched, patched_rom, patched_sync, syncs, full_syncs, flush_sites, stubbed, msr_stubbed, stubbed_late, full, probe_faults, emul_aborts, in_full, imb_full, emul_psr, emul_priv, getdents, mem0, mem24, lowda, aplread, sync_emul, sync_handler,
     pmp_swis, ioc, aborts, kpmp_ops, reports, sync_jit, aeabi105, mask_freed, mask_blocked,
     selfread,
+    copies_full, stubbed_copies,		/* (0.61) MRSs in generated code made stubs */
     elf_starts,			/* (0.57) ELF programs patched at their start */
     priv_ldst;			/* (0.61) privileged accesses done for protected pages */
 } ns;

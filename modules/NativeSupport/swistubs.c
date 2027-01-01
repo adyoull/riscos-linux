@@ -1005,6 +1005,8 @@ mod_command (int index, const char *tail, int argc)
   line_out ("ARMEABISupport 1.05 mmaps over 100MB allowed: ", ns.aeabi105);
   line_out ("Aborts passed to handlers: ", ns.aborts);
   line_out ("Privileged accesses to protected pages done: ", ns.priv_ldst);
+  line_out ("MRS in generated code made stubs: ", ns.stubbed_copies);
+  line_out ("  tries with no room for another: ", ns.copies_full);
   line_out ("IOC timer reads: ", ns.ioc);
   line_out ("Faults in emulations (failed): ", ns.probe_faults);
   line_out ("  of them passed on as data aborts: ", ns.emul_aborts);
