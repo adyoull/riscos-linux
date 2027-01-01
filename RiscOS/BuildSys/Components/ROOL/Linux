@@ -191,9 +191,10 @@ LinuxCryptRandom
 # the last modules, as *Unplug settings go by a module's place in the ROM and
 # these came in 5.31-64; HeroNames is text, and ends the modules
 RTSupport
-# CDFS as a native Pi's ROM has it, but for CDFSSoftSCSI (drives on SCSI:
+# CDFS as a native Pi's ROM has it (CDFSSoftSCSI: drives on SCSI, though
 # SCSILinux has no CD drives yet)
 CDFSDriver
+CDFSSoftSCSI
 CDFS
 CDFSFiler             -options ASFLAGS="-PD \"CheckForDrive SETL {TRUE}\""
 HeroNames

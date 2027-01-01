@@ -63,18 +63,20 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   pre-empted routine resumes. Together with c34984f (no MRC CPU check, no
   sparse area there). In the VM with it in the ROM: its Test/test1 and a
   test where a routine pre-empts the foreground 150 times pass, no faults.
-- **CDFS is in the ROM: CDFSDriver, CDFS and CDFSFiler**, as in a native
-  Pi's, after RTSupport so that nobody's *Unplug settings move. Programs
-  which need CDFS's SWIs find them, and a module that provides a CD drive
-  can be loaded. CDFSSoftSCSI (drives on SCSI) isn't there: its source
-  isn't in this tree, and SCSILinux has no CD drives yet. The default is
-  0 CD drives (`CDROMFSCMOS`, as ROOL's Pi build). Earlier ROMs saved
-  the kernel's default of 1, which would show an icon for a drive that
-  isn't there, so CDFSFiler (`CheckForDrive`, set for Linux only) shows
-  one at the desktop's start only if drive 0 exists. Tested: saved 1 and no
-  drive, no icon; saved 1 and a test driver, the icon; new settings, 0
-  drives and no icon. CDFS's start and the look for a drive take about
-  0.1 s each in the A72 VM.
+- **CDFS is in the ROM: CDFSDriver, CDFSSoftSCSI, CDFS and CDFSFiler**, as
+  in a native Pi's, after RTSupport so that nobody's *Unplug settings move.
+  Programs which need CDFS's SWIs find them, and a module that provides a
+  CD drive can be loaded. CDFSSoftSCSI 0.06 (drives on SCSI) is RISC OS
+  Open's, from their GitLab; it has nothing to drive until SCSILinux has CD
+  drives. The default is 0 CD drives (`CDROMFSCMOS`, as ROOL's Pi build).
+  Earlier ROMs saved the kernel's default of 1, which would show an icon
+  for a drive that isn't there, so CDFSFiler (`CheckForDrive`, set for
+  Linux only) shows one at the desktop's start only if drive 0 exists.
+  Tested: saved 1 and no drive, no icon; saved 1 and a test driver, the
+  icon; new settings, 0 drives and no icon; a SCSILinux disc present: read
+  the same before and after CDFS's look for drives, and not taken for a CD.
+  An existing build tree needs RISC_OSLib's `s.swioptions`, `o.swis*` and
+  `derived.swis*` deleted once, so that `swis.h` gets the CD_ SWIs.
 - **The screen's "physical" address is the screen area's base** on RISC OS
   on Linux (`s/vdu/vdudriver`, TrueVideoPhysAddr), as OS_Memory 13 and
   GraphicsV 9 already have it, so the GraphicsV 6 addresses the kernel gives
