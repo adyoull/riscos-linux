@@ -118,12 +118,21 @@ claude/rol-page-table-emulation-design-31dec.md (the project).
   (screen memory grown without a mode change, then OS_Byte 113) is the
   kernel's and shows as before (found in review; tested with a second bank
   in the VM: wrong bank shown before, right now).
+- **An interrupt in one of NativeSupport's low MRS stubs is seen at the
+  MRS** (`HAL c/Main`, irq_signal_handler): the pc goes back to it and it's
+  done again afterwards. ADFFS's IRQ handler looks at whether its generated
+  code was interrupted.
+- **RTSupport leaves the foreground alone while it has data on the IRQ
+  stack** (`s/scheduler`, MyUnthreadV; replaces the IRQ mode test above):
+  SoundDMA's fill goes into SVC mode to oversample, so the mode didn't
+  tell, and the stack was flattened under it: about one start of ADFFS in
+  30 stopped with an abort at SoundDMA +&237C. With a delay put in that
+  code for a test, the old check failed 3 starts of 3 and this one none.
 - In the A72 VM with the switch on, RTSupport in the ROM and stock ADFFS
-  2.88: Manchester United Europe goes through its title, credits and
-  memory/ARM 3 screens to its language flags; Lemmings shows Krisalis and
-  Psygnosis. Both much slower than on a Pi 4 emulator (Lemmings takes
-  about 2 minutes to its first logo, 3 seconds there): next. With the
-  switch off: the desktop and RTSupport's tests as before, no faults.
+  2.88: Lemmings goes through its logos to its menu, which scrolls;
+  Manchester United Europe to its language flags. Not played yet, and not
+  yet on a Pi. With the switch off: the desktop, RTSupport's tests and T64
+  as before.
 - Known gaps: Linux calls given a protected page return EFAULT; VFP,
   LDREX, Thumb and LDM/STM ^ accesses to one still abort; IFAR and IFSR
   aren't set.

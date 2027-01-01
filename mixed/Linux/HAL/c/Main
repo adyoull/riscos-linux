@@ -516,6 +516,18 @@ static void irq_signal_handler(int signal, ix_siginfo_t *info, struct ix_ucontex
   // SWI ends, as the kernel's exit (SetCPSR_Restart) finds it pending.
   if (r[15] - __PVirt_SWIStubs.lo < __PVirt_SWIStubs.hi - __PVirt_SWIStubs.lo) goto exit;
 
+  // In one of NativeSupport's stubs for an MRS Rd, CPSR in application space
+  // (0.61: seven words each at &2000, the last a branch to the instruction
+  // after the MRS): the interrupted code is where the MRS is, as natively.
+  // ADFFS's IRQ handler looks at where its generated code was interrupted,
+  // and finishes that first. The stub has changed nothing but Rd, which
+  // the MRS sets, so it's done again on the way back.
+  if (r[15] - 0x2000 < 0x1000) {
+    const uint32_t *st = (const uint32_t *)0x2000 + (r[15] - 0x2000) / 28 * 7;
+    if ((st[0] & 0xFFFF0FFF) == 0xEE1D0F70)
+      r[15] = (uint32_t)(st + 6) + 8 + ((int32_t)(st[6] << 8) >> 6) - 4;
+  }
+
   // In __PVirt_GetVCPU (LDR pc, =0xFFFF0FE0) or the kuser get_tls helper
   // it jumps to: lr is live, the return address of a BL to GetVCPU. If
   // the IRQ were taken here from IRQ mode (Sound's Level1 fill runs voice
